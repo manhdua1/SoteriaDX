@@ -12,6 +12,7 @@ import 'package:soteria_dx/main.dart';
 import 'package:soteria_dx/ui/chart_row.dart';
 
 import 'chart_explorer_fixture.dart';
+import 'chart_list_expectations.dart';
 
 Finder _key(String value) => find.byKey(ValueKey(value));
 Finder _heart(String chart) => _key('favorite:$chart');
@@ -76,8 +77,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('International'), findsOneWidget);
-    expect(find.byType(ChartRow), findsNWidgets(6));
-    expect(_key('cover:aurora:40.0'), findsNWidgets(2));
+    await expectFullExplorerList(tester);
+    for (final chart in ['floor', 'sibling']) {
+      expect(find.descendant(of: _key(chart), matching: _key('cover:aurora:40.0')),
+          findsOneWidget);
+    }
     await tester.tap(_key('filters'));
     await tester.pumpAndSettle();
 
@@ -176,6 +180,73 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Songs opens by default and preserves search and filters across tabs', (
+    tester,
+  ) async {
+    await tester.runAsync(seedCatalog);
+    await mount(tester);
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(NavigationBar);
+    Finder tab(String label) => find.descendant(of: bar, matching: find.text(label));
+    String selectedTab() {
+      final navigation = tester.widget<NavigationBar>(bar);
+      return (navigation.destinations[navigation.selectedIndex] as NavigationDestination).label;
+    }
+
+    expect(selectedTab(), 'Songs');
+    expect(find.text('SoteriaDX').hitTestable(), findsOneWidget);
+    expect(find.text('International').hitTestable(), findsOneWidget);
+    expect(find.text('Planned features'), findsNothing);
+
+    await tester.enterText(_key('search'), 'Northern Lights');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(_key('sibling'), findsOneWidget);
+    await tester.tap(_key('filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'MAS'));
+    final apply = find.widgetWithText(FilledButton, 'Apply filters');
+    final sheetScroll = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(apply, 150, scrollable: sheetScroll);
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+
+    void expectFilteredSongs() {
+      expect(tester.widget<TextField>(_key('search')).controller!.text, 'Northern Lights');
+      expect(find.text('Filters (1)'), findsOneWidget);
+      expect(find.byType(ChartRow), findsOneWidget);
+      expect(_key('floor'), findsOneWidget);
+    }
+
+    expectFilteredSongs();
+    const previews = {
+      'Home': ['Trending', 'Daily', 'Recently', 'Goals'],
+      'Play': ['Random', 'Challenge', 'Roulette', 'Practice'],
+      'Progress': ['Best 50', 'Rating', 'Plates', 'Analytics'],
+      'Profile': ['Account', 'Sync', 'Settings', 'Arcade Map'],
+    };
+    for (final preview in previews.entries) {
+      await tester.tap(tab(preview.key));
+      await tester.pumpAndSettle();
+      expect(selectedTab(), preview.key);
+      expect(find.text('Planned features').hitTestable(), findsOneWidget);
+      expect(_key('search'), findsNothing);
+      for (final feature in preview.value) {
+        expect(find.text(feature).hitTestable(), findsOneWidget);
+      }
+    }
+
+    await tester.tap(tab('Songs'));
+    await tester.pumpAndSettle();
+    expect(selectedTab(), 'Songs');
+    expect(find.text('Planned features'), findsNothing);
+    expectFilteredSongs();
+  });
+
   testWidgets('cold failure can retry, and a reopened cache stays visible offline', (
     tester,
   ) async {
@@ -196,7 +267,7 @@ void main() {
     });
     await tester.pump();
     expect(headers, [null, null]);
-    expect(find.text('Chart Explorer'), findsOneWidget);
+    expect(find.text('SoteriaDX'), findsOneWidget);
     expect(_key('floor'), findsOneWidget);
 
     await tester.runAsync(repository.close);

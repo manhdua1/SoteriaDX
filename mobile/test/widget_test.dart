@@ -11,6 +11,7 @@ import 'package:soteria_dx/main.dart';
 import 'package:soteria_dx/ui/chart_row.dart';
 
 import 'chart_explorer_fixture.dart';
+import 'chart_list_expectations.dart';
 
 void main() {
   testWidgets('clearing an unmatched search restores the chart list', (tester) async {
@@ -36,7 +37,7 @@ void main() {
       coverBuilder: (_, size) => SizedBox.square(dimension: size),
     ));
     await tester.pump();
-    expect(find.byType(ChartRow), findsNWidgets(6));
+    await expectFullExplorerList(tester);
 
     final search = find.byKey(const ValueKey('search'));
     await tester.enterText(search, 'no such chart');
@@ -48,6 +49,6 @@ void main() {
     await tester.pump();
     expect(tester.widget<TextField>(search).controller!.text, isEmpty);
     expect(find.text('No matching charts'), findsNothing);
-    expect(find.byType(ChartRow), findsNWidgets(6));
+    await expectFullExplorerList(tester);
   });
 }
