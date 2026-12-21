@@ -1,3 +1,5 @@
+import 'achievement_rating.dart';
+
 enum CatalogServer { intl, jp, cn, all }
 
 enum ChartType { dx, std }
@@ -81,18 +83,36 @@ final class CatalogChart {
     this.imageName,
     this.noteDesigner,
     this.comment,
-  }) : tags = List.unmodifiable(tags);
+    this.category,
+    this.bpm,
+    this.isLocked,
+    Iterable<String>? serverIds,
+  }) : tags = List.unmodifiable(tags),
+       serverIds = serverIds == null ? null : List.unmodifiable(serverIds);
 
   final String chartId, songId, title, artist;
   final String? imageName;
   final ChartType type;
   final ChartDifficulty difficulty;
   final String level, version;
-  final double internalLevel;
+  /// Effective internal level for the query's server; null when unknown.
+  final double? internalLevel;
   final NoteCounts notes;
   final String? noteDesigner, comment;
   final List<SkillTag> tags;
   final bool isFavorite;
+  final String? category;
+  final double? bpm;
+
+  /// Whether the song requires unlocking; null when unknown.
+  final bool? isLocked;
+
+  /// Raw availability across all regions. Null is unknown; empty is unlisted.
+  final List<String>? serverIds;
+
+  /// Offline rank targets. Null should be displayed as Unknown.
+  List<AchievementRatingMilestone>? get ratingMilestones =>
+      achievementRatingMilestones(internalLevel: internalLevel);
 }
 
 final class CatalogOptions {

@@ -68,8 +68,11 @@ final class CatalogRepository {
         'Accept': 'application/json',
         'If-None-Match': ?etag,
       }).timeout(const Duration(seconds: 30));
-      if (response.statusCode == 304 && etag != null) {
-        return const CatalogRefreshResult(CatalogRefreshStatus.notModified);
+      if (response.statusCode == 304) {
+        if (etag != null) {
+          return const CatalogRefreshResult(CatalogRefreshStatus.notModified);
+        }
+        throw http.ClientException('Unexpected 304 without a catalog ETag', endpoint);
       }
       if (response.statusCode != 200) {
         throw http.ClientException('Catalog HTTP ${response.statusCode}', endpoint);

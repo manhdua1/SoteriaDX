@@ -59,6 +59,11 @@ void main() {
     )).single;
     expect(intl.songId, 'song-a');
     expect(intl.imageName, 'cover-a');
+    expect(intl.category, 'POPS & ANIME');
+    expect(intl.bpm, 181.5);
+    expect(intl.isLocked, isTrue);
+    expect(intl.serverIds, ['intl', 'jp', 'cn', 'usa']);
+    expect(() => intl.serverIds!.clear(), throwsUnsupportedError);
     expect(intl.notes.breakNotes, 2);
     expect(intl.notes.touch, isNull);
     expect(intl.tags.map((tag) => tag.name), ['Burst', 'Stamina']);
@@ -76,6 +81,15 @@ void main() {
     expect(cn.internalLevel, 14.2);
     expect(cn.version, 'Canonical');
     expect(cn.level, '14');
+    final canonical = repository.query(filter: CatalogFilter(
+      server: CatalogServer.all, difficulties: const {ChartDifficulty.remaster},
+    )).single;
+    for (final chart in [jp.first, cn, canonical]) {
+      expect(chart.serverIds, intl.serverIds);
+      expect(chart.category, intl.category);
+      expect(chart.bpm, intl.bpm);
+      expect(chart.isLocked, intl.isLocked);
+    }
     expect(_ids(repository.query(limit: 1)), ['dx-master']);
     expect(repository.query(limit: 1, offset: 1).single.tags.length, 2);
     final intlOptions = repository.options();
@@ -104,6 +118,16 @@ void main() {
     expect(_ids(repository.query(filter: all)), [
       'dx-master', 'dx-remaster', 'std-expert', 'std-basic-unlisted',
     ]);
+    final unlisted = repository.query(filter: all).last;
+    expect(unlisted.serverIds, isEmpty);
+    expect(unlisted.category, isNull);
+    expect(unlisted.bpm, isNull);
+    expect(unlisted.isLocked, isFalse);
+    expect(unlisted.internalLevel, isNull);
+    expect(unlisted.ratingMilestones, isNull);
+    expect(repository.query(filter: CatalogFilter(
+      server: CatalogServer.all, difficulties: const {}, minInternalLevel: 1,
+    )), hasLength(3));
   });
 
   test('selected difficulties are snapshotted and ORed within other filters', () async {
@@ -205,6 +229,128 @@ void main() {
     expect(repository.query(filter: favoriteFilter), isEmpty);
   });
 
+  test('legacy snapshot stays offline through failed backfills and reopen', () async {
+    _createLegacySnapshot(path);
+    final responses = [
+      http.Response('', 304, headers: {'etag': '"unexpected"'}),
+      http.Response('unavailable', 503),
+      _snapshot(invalidAlias: true, etag: '"invalid"'),
+      _snapshot(),
+    ].iterator;
+    var requests = 0;
+    Future<http.Response> respond(http.Request request) async {
+      expect(request.headers['If-None-Match'], isNull);
+      requests++;
+      expect(responses.moveNext(), isTrue);
+      return responses.current;
+    }
+
+    final favorites = CatalogFilter(favoritesOnly: true, search: 'legacy alias');
+    void expectLegacySnapshot() {
+      expect(repository.hasSnapshot, isTrue);
+      final chart = repository.query(filter: favorites).single;
+      expect(chart.title, 'Legacy title');
+      expect(chart.isFavorite, isTrue);
+      expect(chart.internalLevel, 13.8);
+      expect(chart.tags.single.name, 'Legacy tag');
+      expect(chart.category, isNull);
+      expect(chart.bpm, isNull);
+      expect(chart.isLocked, isNull);
+      expect(chart.serverIds, isNull);
+      expect(repository.options().versions, ['Legacy release']);
+    }
+
+    await open(respond);
+    expect(requests, 0);
+    expectLegacySnapshot();
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    expect(db.select('PRAGMA user_version').single.values.single, 2);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+    final migrated = db.select('PRAGMA data_version').single.values.single;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final result = await repository.refresh();
+      expect(result.status, CatalogRefreshStatus.failed);
+      if (attempt == 0) expect('${result.error}', contains('Unexpected 304'));
+      expectLegacySnapshot();
+      expect(db.select('SELECT etag FROM catalog_meta').single['etag'], isNull);
+      expect(db.select('PRAGMA data_version').single.values.single, migrated);
+    }
+
+    await repository.close();
+    client.close();
+    await open(respond);
+    expectLegacySnapshot();
+    await expectUpdated();
+    expect(requests, 4);
+    final backfilled = repository.query(filter: CatalogFilter(favoritesOnly: true));
+    expect(backfilled, hasLength(2));
+    expect(backfilled.first.category, 'POPS & ANIME');
+    expect(backfilled.last.serverIds, contains('usa'));
+    expect(db.select('SELECT etag FROM catalog_meta').single['etag'], _etag);
+    expect(db.select('SELECT song_id FROM favorites ORDER BY song_id').map(
+      (row) => row['song_id'],
+    ), ['missing-song', 'song-a']);
+
+    await repository.close();
+    client.close();
+    await open((request) async {
+      expect(request.headers['If-None-Match'], _etag);
+      return http.Response('', 304);
+    });
+    expect((await repository.refresh()).status, CatalogRefreshStatus.notModified);
+  });
+
+  test('a migration failure rolls back schema changes and ETag invalidation', () async {
+    _createLegacySnapshot(path);
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    db.execute('DROP INDEX variants_type; CREATE INDEX variants_type ON songs(title)');
+
+    await expectLater(CatalogRepository.open(databasePath: path), throwsA(isA<SqliteException>()));
+    expect(db.select('PRAGMA user_version').single.values.single, 1);
+    expect(db.select('SELECT etag FROM catalog_meta').single['etag'], '"legacy"');
+    expect(db.select('PRAGMA table_info(songs)').map((row) => row['name']), isNot(contains('category')));
+    expect(db.select('SELECT count(*) AS count FROM chart_variants').single['count'], 2);
+    expect(db.select('SELECT count(*) AS count FROM favorites').single['count'], 2);
+
+    db.execute('DROP INDEX variants_type');
+    await open((_) async => _snapshot());
+    expect(repository.query().single.title, 'Legacy title');
+  });
+
+  test('ratings follow effective regional internal levels', () async {
+    await open((_) async => _snapshot());
+    await expectUpdated();
+
+    CatalogChart remaster(CatalogServer server) => repository.query(
+      filter: CatalogFilter(server: server, difficulties: const {ChartDifficulty.remaster}),
+    ).single;
+    expect(remaster(CatalogServer.all).ratingMilestones!.first.rating, 315);
+    expect(remaster(CatalogServer.intl).ratingMilestones!.first.rating, 310);
+    expect(remaster(CatalogServer.jp).ratingMilestones!.first.rating, 315);
+    expect(remaster(CatalogServer.cn).ratingMilestones!.first.rating, 319);
+  });
+
+  test('missing input stays unknown and a regional level can fill its own variant', () async {
+    final payload = jsonDecode(_snapshot().body) as Map<String, dynamic>;
+    final song = (payload['songs'] as List).first as Map<String, dynamic>;
+    final sheets = song['sheets'] as List;
+    (sheets[0] as Map<String, dynamic>).remove('serverIds');
+    (sheets[1] as Map<String, dynamic>).remove('internalLevelValue');
+    song.remove('isLocked');
+    await open((_) async => http.Response.bytes(utf8.encode(jsonEncode(payload)), 200));
+    await expectUpdated();
+
+    final all = repository.query(filter: CatalogFilter(server: CatalogServer.all));
+    expect(all.first.serverIds, isNull);
+    expect(all.first.isLocked, isNull);
+    expect(all[1].ratingMilestones, isNull);
+    final intl = repository.query().single;
+    expect(intl.chartId, 'dx-remaster');
+    expect(intl.ratingMilestones!.first.rating, 310);
+  });
+
   test('live catalog imports and serves chart pages', () async {
     client = http.Client();
     repository = await CatalogRepository.open(databasePath: path, client: client);
@@ -212,6 +358,23 @@ void main() {
     expect(repository.query().length, 50);
     expect(repository.options().tags, isNotEmpty);
     expect(repository.options(server: CatalogServer.cn).levels, isNotEmpty);
+    final db = sqlite3.open(path);
+    try {
+      expect(db.select('SELECT 1 FROM songs WHERE category IS NOT NULL AND bpm IS NOT NULL LIMIT 1'), isNotEmpty);
+      expect(db.select('SELECT 1 FROM songs WHERE is_locked = 1 LIMIT 1'), isNotEmpty);
+      expect(db.select('SELECT 1 FROM songs WHERE bpm IS NULL LIMIT 1'), isNotEmpty);
+      expect(db.select('SELECT 1 FROM charts WHERE server_ids = ? LIMIT 1', ['[]']), isNotEmpty);
+      final usa = db.select('''
+        SELECT songs.title, charts.id FROM charts JOIN songs ON songs.id = charts.song_id
+        WHERE instr(server_ids, '"usa"') > 0 LIMIT 1
+      ''').single;
+      final matches = repository.query(filter: CatalogFilter(
+        server: CatalogServer.all, search: usa['title'] as String, difficulties: const {},
+      ), limit: 200);
+      expect(matches.singleWhere((chart) => chart.chartId == usa['id']).serverIds, contains('usa'));
+    } finally {
+      db.close();
+    }
     final repeat = await repository.refresh();
     expect(repeat.status, CatalogRefreshStatus.notModified, reason: '${repeat.error}');
   }, skip: !const bool.fromEnvironment('LIVE_CATALOG'));
@@ -219,16 +382,16 @@ void main() {
 
 Iterable<String> _ids(List<CatalogChart> charts) => charts.map((chart) => chart.chartId);
 
-Map<String, Object> _chart(String id, {
+Map<String, Object?> _chart(String id, {
   String type = 'dx',
   String difficulty = 'remaster',
   String level = '14',
-  double internalLevel = 14.0,
-  List<String> servers = const ['intl', 'jp', 'cn'],
+  double? internalLevel = 14.0,
+  List<String>? servers = const ['intl', 'jp', 'cn', 'usa'],
   Map<String, Object> overrides = const {},
 }) => {
   'id': id, 'type': type, 'difficulty': difficulty, 'level': level,
-  'internalLevelValue': internalLevel, 'serverIds': servers,
+  'internalLevelValue': internalLevel, 'serverIds': ?servers,
   'serverOverrides': overrides, 'version': 'Canonical',
   'noteCounts': {'tap': 30, 'hold': 5, 'slide': 10, 'break': 2, 'total': 47},
 };
@@ -247,6 +410,7 @@ http.Response _snapshot({
     if (includeFavoriteSong) {
       'id': 'song-a', 'title': '\u00c9clair', 'artist': 'An Artist',
       'imageName': 'cover-a',
+      'category': 'POPS & ANIME', 'bpm': 181.5, 'isLocked': true,
       'sheets': [
         _chart('dx-master', difficulty: 'master', level: '13', internalLevel: 13.2, servers: ['intl']),
         _chart('dx-remaster', overrides: {
@@ -258,8 +422,9 @@ http.Response _snapshot({
     },
     {
       'id': 'song-b', 'title': '\u96ea', 'artist': 'Other',
+      'isLocked': false,
       'sheets': [
-        _chart('std-basic-unlisted', type: 'std', difficulty: 'basic', level: '5', internalLevel: 5.0, servers: []),
+        _chart('std-basic-unlisted', type: 'std', difficulty: 'basic', level: '5', internalLevel: null, servers: []),
         _chart('utage-only', type: 'utage', difficulty: 'special'),
       ],
     },
@@ -284,3 +449,66 @@ http.Response _snapshot({
   'content-type': 'application/json; charset=utf-8',
   'etag': ?etag,
 });
+
+void _createLegacySnapshot(String path) {
+  final db = sqlite3.open(path);
+  try {
+    db.execute('PRAGMA journal_mode = WAL');
+    db.execute('''
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE catalog_meta (id INTEGER PRIMARY KEY CHECK (id = 1), etag TEXT);
+      CREATE TABLE favorites (song_id TEXT PRIMARY KEY) WITHOUT ROWID;
+      CREATE TABLE songs (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
+        image_name TEXT, title_search TEXT NOT NULL, artist_search TEXT NOT NULL
+      );
+      CREATE TABLE aliases (
+        song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, PRIMARY KEY (song_id, name)
+      ) WITHOUT ROWID;
+      CREATE TABLE charts (
+        id TEXT PRIMARY KEY, song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+        type TEXT NOT NULL, difficulty TEXT NOT NULL, note_designer TEXT, comment TEXT,
+        tap INTEGER, hold INTEGER, slide INTEGER, touch INTEGER, break_notes INTEGER,
+        total INTEGER
+      );
+      CREATE INDEX charts_song ON charts(song_id);
+      CREATE TABLE chart_variants (
+        server TEXT NOT NULL, chart_id TEXT NOT NULL REFERENCES charts(id) ON DELETE CASCADE,
+        type TEXT NOT NULL, difficulty TEXT NOT NULL, level TEXT NOT NULL,
+        internal_level REAL NOT NULL, version TEXT NOT NULL,
+        PRIMARY KEY (server, chart_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX variants_chart ON chart_variants(chart_id);
+      CREATE INDEX variants_internal ON chart_variants(server, internal_level);
+      CREATE INDEX variants_level ON chart_variants(server, level);
+      CREATE INDEX variants_version ON chart_variants(server, version);
+      CREATE INDEX variants_difficulty ON chart_variants(server, difficulty, type, internal_level);
+      CREATE INDEX variants_type ON chart_variants(server, type, internal_level);
+      CREATE TABLE versions (name TEXT PRIMARY KEY, release_date TEXT NOT NULL) WITHOUT ROWID;
+      CREATE TABLE tags (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT, group_name TEXT NOT NULL
+      );
+      CREATE TABLE chart_tags (
+        chart_id TEXT NOT NULL REFERENCES charts(id) ON DELETE CASCADE,
+        tag_id INTEGER NOT NULL REFERENCES tags(id), PRIMARY KEY (chart_id, tag_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX chart_tags_tag ON chart_tags(tag_id, chart_id);
+
+      INSERT INTO catalog_meta VALUES (1, '"legacy"');
+      INSERT INTO favorites VALUES ('song-a'), ('missing-song');
+      INSERT INTO songs VALUES ('song-a', 'Legacy title', 'Artist', NULL, 'legacy title', 'artist');
+      INSERT INTO aliases VALUES ('song-a', 'legacy alias');
+      INSERT INTO charts (id, song_id, type, difficulty) VALUES ('dx-remaster', 'song-a', 'dx', 'remaster');
+      INSERT INTO chart_variants VALUES
+        ('intl', 'dx-remaster', 'dx', 'remaster', '13+', 13.8, 'Legacy release'),
+        ('all', 'dx-remaster', 'dx', 'remaster', '14', 14.0, 'Canonical');
+      INSERT INTO versions VALUES ('Legacy release', '2024-01-01');
+      INSERT INTO tags VALUES (1, 'Legacy tag', NULL, 'Patterns');
+      INSERT INTO chart_tags VALUES ('dx-remaster', 1);
+      PRAGMA user_version = 1;
+    ''');
+  } finally {
+    db.close();
+  }
+}

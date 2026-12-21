@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../domain/models/catalog.dart';
@@ -55,6 +57,7 @@ List<CatalogChart> queryCatalog(
   final rows = db.select('''
     WITH page AS (
       SELECT c.*, s.title, s.title_search, s.artist, s.image_name,
+        s.category, s.bpm, s.is_locked,
         v.level, v.internal_level, v.version, f.song_id IS NOT NULL AS favorite
       FROM chart_variants v JOIN charts c ON c.id = v.chart_id
       JOIN songs s ON s.id = c.song_id
@@ -84,10 +87,21 @@ List<CatalogChart> queryCatalog(
       title: chart['title'] as String,
       artist: chart['artist'] as String,
       imageName: chart['image_name'] as String?,
+      category: chart['category'] as String?,
+      bpm: (chart['bpm'] as num?)?.toDouble(),
+      isLocked: switch (chart['is_locked']) {
+        0 => false,
+        1 => true,
+        _ => null,
+      },
+      serverIds: switch (chart['server_ids']) {
+        final String json => (jsonDecode(json) as List).cast<String>(),
+        _ => null,
+      },
       type: ChartType.values.byName(chart['type'] as String),
       difficulty: ChartDifficulty.values.byName(chart['difficulty'] as String),
       level: chart['level'] as String,
-      internalLevel: (chart['internal_level'] as num).toDouble(),
+      internalLevel: (chart['internal_level'] as num?)?.toDouble(),
       version: chart['version'] as String,
       noteDesigner: chart['note_designer'] as String?,
       comment: chart['comment'] as String?,

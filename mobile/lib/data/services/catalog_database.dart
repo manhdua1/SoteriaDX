@@ -7,20 +7,53 @@ Database openCatalogDatabase(String path) {
   try {
     db.execute('PRAGMA busy_timeout = 5000');
     db.execute('PRAGMA foreign_keys = ON');
-    if (db.select('PRAGMA user_version').single.values.single == 0) {
-      db.execute('PRAGMA journal_mode = WAL');
+    final version = _schemaVersion(db);
+    if (version < 2) {
+      if (version == 0) db.execute('PRAGMA journal_mode = WAL');
       _transaction(db, () {
-        if (db.select('PRAGMA user_version').single.values.single == 0) {
-          db.execute(_schema);
-          db.execute('PRAGMA user_version = 1');
+        switch (_schemaVersion(db)) {
+          case 0:
+            db.execute(_schema);
+            db.execute(_variantsTable);
+            db.execute(_variantIndexes);
+          case 1:
+            _migrateChartDetails(db);
+          case 2:
+            return;
+          default:
+            throw StateError('Unsupported catalog schema version');
         }
+        db.execute('PRAGMA user_version = 2');
       });
+    } else if (version != 2) {
+      throw StateError('Unsupported catalog schema version: $version');
     }
     return db;
   } catch (_) {
     db.close();
     rethrow;
   }
+}
+
+int _schemaVersion(Database db) =>
+    db.select('PRAGMA user_version').single.values.single as int;
+
+void _migrateChartDetails(Database db) {
+  db.execute('''
+    ALTER TABLE songs ADD COLUMN category TEXT;
+    ALTER TABLE songs ADD COLUMN bpm REAL;
+    ALTER TABLE songs ADD COLUMN is_locked INTEGER CHECK (is_locked IN (0, 1));
+    ALTER TABLE charts ADD COLUMN server_ids TEXT;
+    ALTER TABLE chart_variants RENAME TO legacy_chart_variants;
+  ''');
+  db.execute(_variantsTable);
+  db.execute('''
+    INSERT INTO chart_variants SELECT * FROM legacy_chart_variants;
+    DROP TABLE legacy_chart_variants;
+    -- Keep the snapshot marker but require a full import to restore the validator.
+    UPDATE catalog_meta SET etag = NULL WHERE id = 1;
+  ''');
+  db.execute(_variantIndexes);
 }
 
 void _transaction(Database db, void Function() run) {
@@ -42,7 +75,8 @@ CREATE TABLE catalog_meta (
 CREATE TABLE favorites (song_id TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE songs (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
-  image_name TEXT, title_search TEXT NOT NULL, artist_search TEXT NOT NULL
+  image_name TEXT, title_search TEXT NOT NULL, artist_search TEXT NOT NULL,
+  category TEXT, bpm REAL, is_locked INTEGER CHECK (is_locked IN (0, 1))
 );
 CREATE TABLE aliases (
   song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
@@ -52,22 +86,9 @@ CREATE TABLE charts (
   id TEXT PRIMARY KEY, song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
   type TEXT NOT NULL, difficulty TEXT NOT NULL, note_designer TEXT, comment TEXT,
   tap INTEGER, hold INTEGER, slide INTEGER, touch INTEGER, break_notes INTEGER,
-  total INTEGER
+  total INTEGER, server_ids TEXT
 );
 CREATE INDEX charts_song ON charts(song_id);
--- Materialize effective regional values so range and equality filters stay indexed.
-CREATE TABLE chart_variants (
-  server TEXT NOT NULL, chart_id TEXT NOT NULL REFERENCES charts(id) ON DELETE CASCADE,
-  type TEXT NOT NULL, difficulty TEXT NOT NULL, level TEXT NOT NULL,
-  internal_level REAL NOT NULL, version TEXT NOT NULL,
-  PRIMARY KEY (server, chart_id)
-) WITHOUT ROWID;
-CREATE INDEX variants_chart ON chart_variants(chart_id);
-CREATE INDEX variants_internal ON chart_variants(server, internal_level);
-CREATE INDEX variants_level ON chart_variants(server, level);
-CREATE INDEX variants_version ON chart_variants(server, version);
-CREATE INDEX variants_difficulty ON chart_variants(server, difficulty, type, internal_level);
-CREATE INDEX variants_type ON chart_variants(server, type, internal_level);
 CREATE TABLE versions (name TEXT PRIMARY KEY, release_date TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE tags (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT, group_name TEXT NOT NULL
@@ -77,6 +98,25 @@ CREATE TABLE chart_tags (
   tag_id INTEGER NOT NULL REFERENCES tags(id), PRIMARY KEY (chart_id, tag_id)
 ) WITHOUT ROWID;
 CREATE INDEX chart_tags_tag ON chart_tags(tag_id, chart_id);
+''';
+
+// Materialize effective regional values so range and equality filters stay indexed.
+const _variantsTable = '''
+CREATE TABLE chart_variants (
+  server TEXT NOT NULL, chart_id TEXT NOT NULL REFERENCES charts(id) ON DELETE CASCADE,
+  type TEXT NOT NULL, difficulty TEXT NOT NULL, level TEXT NOT NULL,
+  internal_level REAL, version TEXT NOT NULL,
+  PRIMARY KEY (server, chart_id)
+) WITHOUT ROWID;
+''';
+
+const _variantIndexes = '''
+CREATE INDEX variants_chart ON chart_variants(chart_id);
+CREATE INDEX variants_internal ON chart_variants(server, internal_level);
+CREATE INDEX variants_level ON chart_variants(server, level);
+CREATE INDEX variants_version ON chart_variants(server, version);
+CREATE INDEX variants_difficulty ON chart_variants(server, difficulty, type, internal_level);
+CREATE INDEX variants_type ON chart_variants(server, type, internal_level);
 ''';
 
 typedef CatalogImport = ({String path, List<int> bytes, String? etag});
@@ -128,8 +168,8 @@ void _replaceCatalog(
   }
 
   try {
-    final songInsert = insert('INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?)');
-    final chartInsert = insert('INSERT INTO charts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    final songInsert = insert('INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    final chartInsert = insert('INSERT INTO charts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     final variantInsert = insert('INSERT INTO chart_variants VALUES (?, ?, ?, ?, ?, ?, ?)');
     final aliasInsert = insert('INSERT INTO aliases VALUES (?, ?) ON CONFLICT DO NOTHING');
     final versionInsert = insert('INSERT INTO versions VALUES (?, ?)');
@@ -167,6 +207,8 @@ void _replaceCatalog(
       songInsert.execute([
         id, title, artist, _optionalString(song['imageName']),
         title.toLowerCase(), artist.toLowerCase(),
+        _optionalString(song['category']), _optionalNumber(song['bpm']),
+        _optionalBoolInt(song['isLocked']),
       ]);
       for (final value in _list(song['sheets'])) {
         final chart = _object(value);
@@ -183,25 +225,29 @@ void _replaceCatalog(
           throw FormatException('Unknown difficulty: $difficulty');
         }
         final notes = _object(chart['noteCounts']);
+        final rawServerIds = chart['serverIds'];
+        final serverIds = rawServerIds == null
+          ? null
+          : _list(rawServerIds).map(_string).toList();
         chartInsert.execute([
           chartId, id, type, difficulty, _optionalString(chart['noteDesigner']),
           _optionalString(chart['comment']),
           for (final key in const ['tap', 'hold', 'slide', 'touch', 'break', 'total'])
             if (notes[key] == null) null else _integer(notes[key]),
+          if (serverIds == null) null else jsonEncode(serverIds),
         ]);
         final level = _string(chart['level']);
-        final internalLevel = _number(chart['internalLevelValue']);
+        final internalLevel = _optionalNumber(chart['internalLevelValue']);
         final version = _string(chart['version']);
         variantInsert.execute(['all', chartId, type, difficulty, level, internalLevel, version]);
         final overrides = _optionalObject(chart['serverOverrides']);
-        for (final value in _list(chart['serverIds'])) {
-          final server = _string(value);
+        for (final server in serverIds ?? const <String>[]) {
           if (server != 'intl' && server != 'jp' && server != 'cn') continue;
           final override = _optionalObject(overrides[server]);
           variantInsert.execute([
             server, chartId, type, difficulty,
             _string(override['level'] ?? level),
-            _number(override['levelValue'] ?? internalLevel),
+            _optionalNumber(override['levelValue'] ?? internalLevel),
             _string(override['version'] ?? version),
           ]);
         }
@@ -262,3 +308,12 @@ int _integer(Object? value) => value is int
 double _number(Object? value) => value is num && value.isFinite
     ? value.toDouble()
     : throw const FormatException('Expected a finite dxdata number');
+
+double? _optionalNumber(Object? value) => value == null ? null : _number(value);
+
+int? _optionalBoolInt(Object? value) => switch (value) {
+  null => null,
+  true => 1,
+  false => 0,
+  _ => throw const FormatException('Expected a dxdata boolean'),
+};
