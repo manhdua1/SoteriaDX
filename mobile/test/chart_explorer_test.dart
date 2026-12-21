@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:soteria_dx/data/repositories/catalog_repository.dart';
 import 'package:soteria_dx/domain/models/catalog.dart';
 import 'package:soteria_dx/main.dart';
+import 'package:soteria_dx/ui/chart_details.dart';
 import 'package:soteria_dx/ui/chart_row.dart';
 
 import 'chart_explorer_fixture.dart';
@@ -27,8 +28,10 @@ void main() {
     path = p.join(directory.path, 'catalog.sqlite');
   });
 
-  Future<void> seedCatalog() async {
-    final client = MockClient((_) async => explorerSnapshot());
+  Future<void> seedCatalog({bool includeUnknownChart = false}) async {
+    final client = MockClient((_) async => explorerSnapshot(
+      includeUnknownChart: includeUnknownChart,
+    ));
     final repository = await CatalogRepository.open(
       databasePath: path,
       client: client,
@@ -211,15 +214,16 @@ void main() {
     expect(find.text('Aurora'), findsNWidgets(2));
     expect(find.text('Beacon'), findsNothing);
 
-    await tester.tap(_heart('floor'));
-    // Advance widget microtasks while allowing the SQLite worker to finish.
     final favorites = CatalogFilter(favoritesOnly: true);
-    final deadline = DateTime.now().add(const Duration(seconds: 5));
-    while (repository.query(filter: favorites).isEmpty &&
-        DateTime.now().isBefore(deadline)) {
-      await tester.pump();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    }
+    // Start the write in real time so the SQLite isolate can finish before teardown.
+    await tester.runAsync(() async {
+      await tester.tap(_heart('floor'));
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (repository.query(filter: favorites).isEmpty &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
     expect(repository.query(filter: favorites).map((chart) => chart.chartId), [
       'floor',
       'sibling',
@@ -242,8 +246,10 @@ void main() {
     final sheet = find.byType(BottomSheet);
     Finder detail(String text) => find.descendant(of: sheet, matching: find.text(text));
     expect(find.descendant(of: sheet, matching: _key('cover:aurora:84.0')), findsOneWidget);
-    expect(detail('Chart version: Fixture Release'), findsOneWidget);
-    expect(detail('Designer: Fixture Designer'), findsOneWidget);
+    expect(detail('Chart version'), findsOneWidget);
+    expect(detail('Fixture Release'), findsOneWidget);
+    expect(detail('Chart designer'), findsOneWidget);
+    expect(detail('Fixture Designer'), findsOneWidget);
     expect(detail('Notes'), findsOneWidget);
     expect(detail('Tap'), findsOneWidget);
     expect(detail('31'), findsOneWidget);
@@ -254,6 +260,104 @@ void main() {
           findsOneWidget);
     }
     expect(detail('Short, dense patterns'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (width, wide) in [(320.0, false), (1024.0, true)]) {
+    testWidgets('chart details show metadata and ratings at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 700);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.runAsync(seedCatalog);
+      await mount(tester);
+      await tester.pumpAndSettle();
+
+      await tester.tap(_key('floor'));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      Finder inSheet(Finder child) => find.descendant(of: sheet, matching: child);
+      Finder detail(String text) => inSheet(find.text(text));
+      final scroll = find.ancestor(
+        of: inSheet(find.byType(ChartDetails)),
+        matching: find.byType(Scrollable),
+      );
+      for (final text in [
+        'Genre', 'Fixture Genre', 'Artist', 'Fixture Artist', 'BPM', '175',
+        'Regional availability', 'Unlock', 'Required', 'Total', '43',
+      ]) {
+        expect(detail(text), findsOneWidget);
+      }
+      expect(inSheet(find.byIcon(Icons.lock_outline)), findsOneWidget);
+      for (final status in [
+        'JP: Available', 'INTL: Available', 'USA: Available', 'CN: Unavailable',
+      ]) {
+        expect(inSheet(find.bySemanticsLabel(status)), findsOneWidget);
+      }
+
+      expect(detail('Achievement \u2192 Rating'), findsOneWidget);
+      const targets = [
+        ('SSS+', '100.5%', '292'), ('SSS', '100.0%', '280'),
+        ('SS+', '99.5%', '272'), ('SS', '99.0%', '267'),
+        ('S+', '98.0%', '258'), ('S', '97.0%', '252'), ('AAA', '94.0%', '205'),
+        ('AA', '90.0%', '177'), ('A', '80.0%', '141'), ('BBB', '75.0%', '117'),
+        ('BB', '70.0%', '101'), ('B', '60.0%', '74'), ('C', '50.0%', '52'),
+      ];
+      for (final (rank, threshold, rating) in targets) {
+        final row = find.ancestor(of: detail(rank), matching: find.byType(MergeSemantics));
+        expect(row, findsOneWidget);
+        expect(find.descendant(of: row, matching: find.text(threshold)), findsOneWidget);
+        expect(find.descendant(of: row, matching: find.text(rating)), findsOneWidget);
+      }
+      final first = tester.getTopLeft(detail('SSS+'));
+      final eighth = tester.getTopLeft(detail('AA'));
+      if (wide) {
+        expect(eighth.dx, greaterThan(first.dx));
+        expect(eighth.dy, closeTo(first.dy, 1));
+      } else {
+        expect(eighth.dx, closeTo(first.dx, 1));
+        expect(eighth.dy, greaterThan(first.dy));
+        expect(detail('C').hitTestable(), findsNothing);
+      }
+
+      final lastRank = detail('C');
+      await tester.scrollUntilVisible(lastRank, 220, scrollable: scroll);
+      expect(lastRank.hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(detail('Skill tags'), 180, scrollable: scroll);
+      expect(detail('Skill tags').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, semanticsEnabled: true);
+  }
+
+  testWidgets('chart details show Unknown for missing catalog data', (tester) async {
+    await tester.runAsync(() => seedCatalog(includeUnknownChart: true));
+    await mount(tester);
+    await tester.pumpAndSettle();
+
+    await tester.tap(_key('filters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply filters'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_key('search'), 'Unknown Details Song');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('unknown-details'));
+    await tester.pumpAndSettle();
+
+    final details = find.byType(ChartDetails);
+    Finder detail(String text) => find.descendant(of: details, matching: find.text(text));
+    // Five optional fields, six note counts, and the rating table are missing.
+    expect(detail('Unknown'), findsNWidgets(12));
+    expect(detail('Fixture Artist'), findsOneWidget);
+    expect(detail('Fixture Release'), findsOneWidget);
+    expect(detail('Achievement \u2192 Rating'), findsOneWidget);
+    expect(detail('SSS+'), findsNothing);
+    expect(detail('INTL'), findsNothing);
+    expect(find.text('No tags listed'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

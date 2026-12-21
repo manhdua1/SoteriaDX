@@ -17,7 +17,7 @@ const _charts = [
   (id: 'basic', song: 'Basic Song', difficulty: 'basic', level: 4.0, tags: <int>[]),
 ];
 
-http.Response explorerSnapshot() => http.Response(
+http.Response explorerSnapshot({bool includeUnknownChart = false}) => http.Response(
   jsonEncode({
     'schemaVersion': 1,
     'versions': [
@@ -29,6 +29,11 @@ http.Response explorerSnapshot() => http.Response(
           'id': song.toLowerCase(),
           'title': song,
           'artist': 'Fixture Artist',
+          if (song == 'Aurora') ...{
+            'category': 'Fixture Genre',
+            'bpm': 175.0,
+            'isLocked': true,
+          },
           'sheets': [
             for (final chart in _charts.where((chart) => chart.song == song))
               {
@@ -37,11 +42,27 @@ http.Response explorerSnapshot() => http.Response(
                 'difficulty': chart.difficulty,
                 'level': chart.level.floor().toString(),
                 'internalLevelValue': chart.level,
-                'serverIds': ['intl'],
+                'serverIds': chart.id == 'floor' ? ['jp', 'intl', 'usa'] : ['intl'],
                 'version': 'Fixture Release',
                 'noteDesigner': 'Fixture Designer',
                 'noteCounts': {'tap': 31, 'hold': 8, 'break': 4, 'total': 43},
               },
+          ],
+        },
+      if (includeUnknownChart)
+        {
+          'id': 'unknown-song',
+          'title': 'Unknown Details Song',
+          'artist': 'Fixture Artist',
+          'sheets': [
+            {
+              'id': 'unknown-details',
+              'type': 'dx',
+              'difficulty': 'master',
+              'level': '13',
+              'version': 'Fixture Release',
+              'noteCounts': <String, int>{},
+            },
           ],
         },
     ],

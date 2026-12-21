@@ -352,8 +352,16 @@ void main() {
   });
 
   test('live catalog imports and serves chart pages', () async {
-    client = http.Client();
-    repository = await CatalogRepository.open(databasePath: path, client: client);
+    final upstream = http.Client();
+    addTearDown(upstream.close);
+    final validators = <String?>[];
+    final responses = <http.Response>[];
+    await open((request) async {
+      validators.add(request.headers['If-None-Match']);
+      final response = await upstream.get(request.url, headers: request.headers);
+      responses.add(response);
+      return response;
+    });
     await expectUpdated();
     expect(repository.query().length, 50);
     expect(repository.options().tags, isNotEmpty);
@@ -376,7 +384,15 @@ void main() {
       db.close();
     }
     final repeat = await repository.refresh();
-    expect(repeat.status, CatalogRefreshStatus.notModified, reason: '${repeat.error}');
+    final etag = responses.first.headers['etag'];
+    expect(etag, isNotNull);
+    expect(validators, [null, etag]);
+    // The CDN can return a full snapshot even for a conditional request.
+    expect(responses.last.statusCode, anyOf(200, 304));
+    expect(repeat.status, responses.last.statusCode == 304
+      ? CatalogRefreshStatus.notModified
+      : CatalogRefreshStatus.updated, reason: '${repeat.error}');
+    expect(repository.query().length, 50);
   }, skip: !const bool.fromEnvironment('LIVE_CATALOG'));
 }
 
