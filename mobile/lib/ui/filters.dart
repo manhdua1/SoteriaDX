@@ -123,9 +123,21 @@ class _FilterSheetState extends State<FilterSheet> {
   );
 
   @override
-  Widget build(BuildContext context) => SafeArea(
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final short = MediaQuery.sizeOf(context).height - inset < 300;
+    final actions = [
+      if (error != null) Text(error!, style: const TextStyle(color: Colors.redAccent)),
+      Padding(
+        padding: const EdgeInsets.all(12),
+        child: SizedBox(width: double.infinity, child: FilledButton(
+          onPressed: apply, child: const Text('Apply filters'),
+        )),
+      ),
+    ];
+    return SafeArea(
     child: Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      padding: EdgeInsets.only(bottom: inset),
       child: FractionallySizedBox(
         heightFactor: .94,
         child: Column(children: [
@@ -181,17 +193,13 @@ class _FilterSheetState extends State<FilterSheet> {
                     }),
                   ),
               ]),
+              if (short) ...actions,
             ],
           )),
-          if (error != null) Text(error!, style: const TextStyle(color: Colors.redAccent)),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: SizedBox(width: double.infinity, child: FilledButton(
-              onPressed: apply, child: const Text('Apply filters'),
-            )),
-          ),
+          if (!short) ...actions,
         ]),
       ),
     ),
   );
+  }
 }

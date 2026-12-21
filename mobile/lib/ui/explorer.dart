@@ -108,7 +108,8 @@ class _ExplorerState extends State<Explorer> {
             TextButton.icon(key: const ValueKey('filters'), onPressed: filters,
               icon: const Icon(Icons.tune, size: 18),
               label: Text(active == 0 ? 'Filters' : 'Filters ($active)')),
-            if (active > 0 || f.favoritesOnly || f.search.isNotEmpty || f.server != CatalogServer.intl)
+            if (model.length > 0 && (active > 0 || f.favoritesOnly ||
+              f.search.isNotEmpty || f.server != CatalogServer.intl))
               TextButton(onPressed: clear, child: const Text('Clear all')),
           ],
         ),

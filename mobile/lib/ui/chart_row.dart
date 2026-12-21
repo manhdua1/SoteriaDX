@@ -63,7 +63,8 @@ class ChartRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
     final wide = box.maxWidth >= 620;
-    final compact = box.maxWidth < 340 || MediaQuery.textScalerOf(context).scale(14) > 21;
+    final compact = box.maxWidth < 360;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
     return InkWell(
       onTap: () => showModalBottomSheet<void>(
         context: context,
@@ -79,7 +80,10 @@ class ChartRow extends StatelessWidget {
         )),
         padding: const EdgeInsets.fromLTRB(12, 9, 4, 9),
         child: Row(children: [
-          if (!compact) ...[artwork(56), const SizedBox(width: 12)],
+          if (!largeText || wide) ...[
+            artwork(compact ? 40 : 56),
+            SizedBox(width: compact ? 8 : 12),
+          ],
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(chart.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
               maxLines: 1, overflow: TextOverflow.ellipsis),
