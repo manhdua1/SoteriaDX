@@ -19,7 +19,7 @@ class _FilterSheetState extends State<FilterSheet> {
   late String? level = initial.level;
   late String? version = initial.version;
   late ChartType? type = initial.type;
-  late ChartDifficulty? difficulty = initial.difficulty;
+  late final difficulties = initial.difficulties.toSet();
   late final tags = initial.tagIds.toSet();
   late final low = TextEditingController(text: initial.minInternalLevel?.toString());
   late final high = TextEditingController(text: initial.maxInternalLevel?.toString());
@@ -52,7 +52,9 @@ class _FilterSheetState extends State<FilterSheet> {
     selectServer(CatalogServer.intl);
     setState(() {
       level = version = null;
-      difficulty = null;
+      difficulties
+        ..clear()
+        ..addAll(CatalogFilter.defaultDifficulties);
       type = null;
       tags.clear();
       low.clear();
@@ -79,7 +81,7 @@ class _FilterSheetState extends State<FilterSheet> {
       level: level,
       version: version,
       type: type,
-      difficulty: difficulty,
+      difficulties: difficulties,
       minInternalLevel: min,
       maxInternalLevel: max,
       tagIds: tags,
@@ -156,12 +158,25 @@ class _FilterSheetState extends State<FilterSheet> {
                     onSelected: (_) => selectServer(s)),
               ]),
               section('Difficulty', [
+                FilterChip(
+                  key: const ValueKey('all-difficulties'),
+                  label: const Text('All'),
+                  selected: difficulties.isEmpty,
+                  onSelected: (_) => setState(difficulties.clear),
+                ),
                 for (final d in ChartDifficulty.values)
-                  ChoiceChip(
+                  FilterChip(
                     label: Text(d.title, style: label.copyWith(color: d.ink)),
-                    selected: difficulty == d,
+                    selected: difficulties.contains(d),
                     selectedColor: d.ink.withValues(alpha: .18),
-                    onSelected: (on) => setState(() => difficulty = on ? d : null),
+                    checkmarkColor: d.ink,
+                    onSelected: (on) => setState(() {
+                      if (on) {
+                        difficulties.add(d);
+                      } else {
+                        difficulties.remove(d);
+                      }
+                    }),
                   ),
               ]),
               section('Chart type', [
@@ -181,8 +196,9 @@ class _FilterSheetState extends State<FilterSheet> {
                 if (options.tags.isEmpty) const Text('No tags available'),
                 for (final tag in options.tags)
                   FilterChip(
-                    label: Text(tag.name),
-                    tooltip: tag.description,
+                    label: Text(tag.name, style: label),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     selected: tags.contains(tag.id),
                     onSelected: (on) => setState(() {
                       if (on) {

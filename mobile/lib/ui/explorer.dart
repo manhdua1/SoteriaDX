@@ -57,14 +57,14 @@ class _ExplorerState extends State<Explorer> {
   void clear() {
     search.clear();
     model.search('');
-    model.apply(CatalogFilter());
+    model.apply(CatalogFilter(difficulties: const []));
   }
 
   Widget controls() {
     final f = model.filter;
     final active = [
-      f.level, f.difficulty, f.type, f.version, f.minInternalLevel, f.maxInternalLevel,
-    ].nonNulls.length + f.tagIds.length;
+      f.level, f.type, f.version, f.minInternalLevel, f.maxInternalLevel,
+    ].nonNulls.length + f.difficulties.length + f.tagIds.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -84,7 +84,7 @@ class ExplorerModel extends ChangeNotifier {
       level: next.level,
       minInternalLevel: next.minInternalLevel,
       maxInternalLevel: next.maxInternalLevel,
-      difficulty: next.difficulty,
+      difficulties: next.difficulties,
       type: next.type,
       version: next.version,
       tagIds: next.tagIds,

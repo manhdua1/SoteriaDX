@@ -142,11 +142,19 @@ class ChartRow extends StatelessWidget {
         ]),
         const SizedBox(height: 20),
         const Text('Skill tags', style: heading),
-        if (chart.tags.isEmpty) const Text('No tags listed'),
-        for (final tag in chart.tags) ...[
-          const SizedBox(height: 10),
-          Text(tag.name, style: label.copyWith(color: mint)),
-          if (tag.description case final description?) Text(description),
+        if (chart.tags.isEmpty)
+          const Text('No tags listed')
+        else ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final tag in chart.tags)
+              Chip(
+                label: Text(tag.name, style: label.copyWith(color: mint)),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+          ]),
         ],
       ]),
     ));
