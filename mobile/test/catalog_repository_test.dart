@@ -52,7 +52,7 @@ void main() {
       level: '13+',
       minInternalLevel: 13.8,
       maxInternalLevel: 13.8,
-      difficulty: ChartDifficulty.remaster,
+      difficulties: const {ChartDifficulty.master, ChartDifficulty.remaster},
       type: ChartType.dx,
       version: 'Intl release',
       tagIds: [1, 2, 1],
@@ -76,9 +76,6 @@ void main() {
     expect(cn.internalLevel, 14.2);
     expect(cn.version, 'Canonical');
     expect(cn.level, '14');
-    expect(_ids(repository.query(filter: CatalogFilter(server: CatalogServer.all))), [
-      'dx-master', 'dx-remaster', 'std-expert', 'std-basic-unlisted',
-    ]);
     expect(_ids(repository.query(limit: 1)), ['dx-master']);
     expect(repository.query(limit: 1, offset: 1).single.tags.length, 2);
     final intlOptions = repository.options();
@@ -88,6 +85,46 @@ void main() {
     expect(intlOptions.difficulties, [ChartDifficulty.master, ChartDifficulty.remaster]);
     expect(intlOptions.maxInternalLevel, 13.8);
     expect(intlOptions.tags.map((tag) => tag.id), [1, 2]);
+  });
+
+  test('difficulty defaults exclude Basic, while an empty set includes it', () async {
+    await open((_) async => _snapshot());
+    await expectUpdated();
+
+    final defaults = CatalogFilter(server: CatalogServer.all);
+    expect(defaults.difficulties, {
+      ChartDifficulty.expert,
+      ChartDifficulty.master,
+      ChartDifficulty.remaster,
+    });
+    expect(_ids(repository.query(filter: defaults)), [
+      'dx-master', 'dx-remaster', 'std-expert',
+    ]);
+    final all = CatalogFilter(server: CatalogServer.all, difficulties: const {});
+    expect(_ids(repository.query(filter: all)), [
+      'dx-master', 'dx-remaster', 'std-expert', 'std-basic-unlisted',
+    ]);
+  });
+
+  test('selected difficulties are snapshotted and ORed within other filters', () async {
+    await open((_) async => _snapshot());
+    await expectUpdated();
+
+    final selected = {ChartDifficulty.basic, ChartDifficulty.master};
+    final filter = CatalogFilter(server: CatalogServer.all, difficulties: selected);
+    selected.clear();
+    expect(
+      () => filter.difficulties.add(ChartDifficulty.expert),
+      throwsUnsupportedError,
+    );
+    expect(_ids(repository.query(filter: filter)), ['dx-master', 'std-basic-unlisted']);
+
+    final narrowed = CatalogFilter(
+      server: filter.server,
+      difficulties: filter.difficulties,
+      tagIds: const [1],
+    );
+    expect(_ids(repository.query(filter: narrowed)), ['dx-master']);
   });
 
   test('cached reads, exact ETag on reopen, coalescing, and no SQL writes on 304', () async {

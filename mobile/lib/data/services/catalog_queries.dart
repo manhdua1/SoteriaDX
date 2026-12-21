@@ -33,8 +33,10 @@ List<CatalogChart> queryCatalog(
   if (filter.maxInternalLevel case final max?) {
     add('v.internal_level <= ?', max);
   }
-  if (filter.difficulty case final difficulty?) {
-    add('v.difficulty = ?', difficulty.name);
+  if (filter.difficulties.isNotEmpty) {
+    final slots = List.filled(filter.difficulties.length, '?').join(', ');
+    where.add('v.difficulty IN ($slots)');
+    args.addAll(filter.difficulties.map((difficulty) => difficulty.name));
   }
   if (filter.type case final type?) add('v.type = ?', type.name);
   if (filter.version case final version?) add('v.version = ?', version);

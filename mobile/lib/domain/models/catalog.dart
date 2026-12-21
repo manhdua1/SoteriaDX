@@ -5,25 +5,33 @@ enum ChartType { dx, std }
 enum ChartDifficulty { basic, advanced, expert, master, remaster }
 
 final class CatalogFilter {
+  static const defaultDifficulties = {
+    ChartDifficulty.expert,
+    ChartDifficulty.master,
+    ChartDifficulty.remaster,
+  };
+
   CatalogFilter({
     this.server = CatalogServer.intl,
     this.search = '',
     this.level,
     this.minInternalLevel,
     this.maxInternalLevel,
-    this.difficulty,
+    Iterable<ChartDifficulty> difficulties = defaultDifficulties,
     this.type,
     this.version,
     Iterable<int> tagIds = const [],
     this.favoritesOnly = false,
-  }) : tagIds = Set.unmodifiable(tagIds);
+    }) : difficulties = Set.unmodifiable(difficulties),
+      tagIds = Set.unmodifiable(tagIds);
 
   final CatalogServer server;
   final String search;
   final String? level;
   final double? minInternalLevel;
   final double? maxInternalLevel;
-  final ChartDifficulty? difficulty;
+  /// An empty set leaves chart difficulty unrestricted.
+  final Set<ChartDifficulty> difficulties;
   final ChartType? type;
   final String? version;
   final Set<int> tagIds;
