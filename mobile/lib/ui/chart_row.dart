@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/catalog.dart';
+import 'chart_details.dart';
 import 'explorer_model.dart';
 import 'style.dart';
 
@@ -57,7 +58,7 @@ class ChartRow extends StatelessWidget {
 
   Widget level() => Column(mainAxisSize: MainAxisSize.min, children: [
     Text(chart.level, style: heading.copyWith(color: chart.difficulty.ink)),
-    Text('${chart.internalLevel}', style: label.copyWith(color: quiet)),
+    Text(chart.internalLevel?.toString() ?? 'Unknown', style: label.copyWith(color: quiet)),
   ]);
 
   @override
@@ -105,41 +106,33 @@ class ChartRow extends StatelessWidget {
   });
 
   Widget details(BuildContext context) {
-    final notes = chart.notes;
-    final counts = {
-      'Tap': notes.tap, 'Hold': notes.hold, 'Slide': notes.slide,
-      'Touch': notes.touch, 'Break': notes.breakNotes, 'Total': notes.total,
-    };
     return SafeArea(child: SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          artwork(84),
-          const SizedBox(width: 16),
-          Expanded(child: metadata()),
-          level(),
-          heart(),
-        ]),
+        LayoutBuilder(builder: (context, box) {
+          final em = MediaQuery.textScalerOf(context).scale(14);
+          if (box.maxWidth < 144 + 6 * em) {
+            return Column(children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Flexible(child: artwork(84)), heart(),
+              ]),
+              Wrap(spacing: 12, children: [metadata(), level()]),
+            ]);
+          }
+          final stack = box.maxWidth < 160 + 10 * em;
+          return Row(children: [
+            artwork(84),
+            const SizedBox(width: 12),
+            Expanded(child: stack
+                ? Column(children: [metadata(), level()])
+                : metadata()),
+            if (!stack) level(),
+            heart(),
+          ]);
+        }),
         const SizedBox(height: 16),
         SelectableText(chart.title, style: heading),
-        Text(chart.artist, style: const TextStyle(color: quiet)),
-        const Divider(height: 32),
-        Text('Chart version: ${chart.version}'),
-        if (chart.noteDesigner case final designer?) Text('Designer: $designer'),
-        const SizedBox(height: 20),
-        const Text('Notes', style: heading),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final count in counts.entries)
-            Container(
-              width: 84,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(8)),
-              child: Column(children: [
-                Text(count.key, style: const TextStyle(color: quiet)),
-                Text(count.value?.toString() ?? '-', style: heading),
-              ]),
-            ),
-        ]),
+        ChartDetails(chart),
         const SizedBox(height: 20),
         const Text('Skill tags', style: heading),
         if (chart.tags.isEmpty)
