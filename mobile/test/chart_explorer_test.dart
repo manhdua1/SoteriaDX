@@ -16,6 +16,7 @@ import 'chart_list_expectations.dart';
 
 Finder _key(String value) => find.byKey(ValueKey(value));
 Finder _heart(String chart) => _key('favorite:$chart');
+Finder _difficulty(String name) => find.widgetWithText(FilterChip, name);
 
 void main() {
   late String path;
@@ -65,6 +66,71 @@ void main() {
     return repository;
   }
 
+  testWidgets('difficulty filters apply defaults, combine selections, and reset', (
+    tester,
+  ) async {
+    await tester.runAsync(seedCatalog);
+    await mount(tester);
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    final all = _key('all-difficulties');
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    void expectSelection(Set<String> selected) {
+      expect(tester.widget<FilterChip>(all).selected, selected.isEmpty);
+      for (final name in ['BAS', 'ADV', 'EXP', 'MAS', 'Re:MASTER']) {
+        expect(tester.widget<FilterChip>(_difficulty(name)).selected,
+            selected.contains(name), reason: name);
+      }
+    }
+
+    Future<void> apply() async {
+      await tap(find.widgetWithText(FilledButton, 'Apply filters'));
+      expect(sheet, findsNothing);
+    }
+
+    const defaults = {'EXP', 'MAS', 'Re:MASTER'};
+    expect(find.text('Filters (3)'), findsOneWidget);
+    await expectFullExplorerList(tester);
+    await tap(_key('filters'));
+    expectSelection(defaults);
+
+    await tap(all);
+    expectSelection({});
+    await tap(_difficulty('BAS'));
+    await tap(_difficulty('EXP'));
+    expectSelection({'BAS', 'EXP'});
+    await apply();
+    expect(find.text('Filters (2)'), findsOneWidget);
+    await expectExplorerCharts(tester, {'basic', 'expert'});
+
+    await tap(_key('filters'));
+    expectSelection({'BAS', 'EXP'});
+    await tap(_difficulty('EXP'));
+    expectSelection({'BAS'});
+    await tap(_difficulty('BAS'));
+    expectSelection({});
+    await apply();
+    expect(find.text('Filters'), findsOneWidget);
+    await expectFullExplorerList(tester, allDifficulties: true);
+
+    await tap(_key('filters'));
+    expectSelection({});
+    await tap(find.widgetWithText(ChoiceChip, 'Japan'));
+    await tap(find.widgetWithText(TextButton, 'Reset'));
+    expectSelection(defaults);
+    expect(tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, 'International'),
+    ).selected, isTrue);
+    await apply();
+    expect(find.text('Filters (3)'), findsOneWidget);
+    await expectFullExplorerList(tester);
+  });
+
   testWidgets('narrow explorer combines MASTER, inclusive bounds and all tags', (
     tester,
   ) async {
@@ -95,7 +161,12 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'MAS'));
+    await reveal(_key('all-difficulties'));
+    await tester.tap(_key('all-difficulties'));
+    await tester.pumpAndSettle();
+    await reveal(_difficulty('MAS'));
+    await tester.tap(_difficulty('MAS'));
+    await tester.pumpAndSettle();
     await reveal(_key('Min'));
     await tester.enterText(_key('Min'), '13.0');
     await tester.enterText(_key('Max'), '13.5');
@@ -107,9 +178,11 @@ void main() {
     for (final name in ['Burst', 'Stamina']) {
       final tag = find.widgetWithText(FilterChip, name);
       await reveal(tag);
+      expect(tester.widget<FilterChip>(tag).tooltip, isNull);
       await tester.tap(tag);
       await tester.pumpAndSettle();
     }
+    expect(find.text('Short, dense patterns'), findsNothing);
     final apply = find.widgetWithText(FilledButton, 'Apply filters');
     await reveal(apply);
     await tester.tap(apply);
@@ -175,8 +248,12 @@ void main() {
     expect(detail('Tap'), findsOneWidget);
     expect(detail('31'), findsOneWidget);
     expect(detail('Skill tags'), findsOneWidget);
-    expect(detail('Short, dense patterns'), findsOneWidget);
-    expect(detail('Stamina'), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.byType(Chip)), findsNWidgets(2));
+    for (final name in ['Burst', 'Stamina']) {
+      expect(find.descendant(of: sheet, matching: find.widgetWithText(Chip, name)),
+          findsOneWidget);
+    }
+    expect(detail('Short, dense patterns'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -205,7 +282,9 @@ void main() {
     expect(_key('sibling'), findsOneWidget);
     await tester.tap(_key('filters'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, 'MAS'));
+    await tester.tap(_key('all-difficulties'));
+    await tester.pumpAndSettle();
+    await tester.tap(_difficulty('MAS'));
     final apply = find.widgetWithText(FilledButton, 'Apply filters');
     final sheetScroll = find.descendant(
       of: find.byType(BottomSheet),

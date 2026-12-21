@@ -14,7 +14,7 @@ import 'chart_explorer_fixture.dart';
 import 'chart_list_expectations.dart';
 
 void main() {
-  testWidgets('clearing an unmatched search restores the chart list', (tester) async {
+  testWidgets('Clear all clears an unmatched search and includes all difficulties', (tester) async {
     final repository = (await tester.runAsync(() async {
       final directory = await Directory.systemTemp.createTemp('explorer-search-');
       addTearDown(() => directory.delete(recursive: true));
@@ -49,6 +49,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<TextField>(search).controller!.text, isEmpty);
     expect(find.text('No matching charts'), findsNothing);
-    await expectFullExplorerList(tester);
+    expect(find.text('Filters'), findsOneWidget);
+    await expectFullExplorerList(tester, allDifficulties: true);
   });
 }

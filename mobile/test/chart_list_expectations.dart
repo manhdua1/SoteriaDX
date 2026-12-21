@@ -4,7 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:soteria_dx/ui/chart_row.dart';
 
-Future<void> expectFullExplorerList(WidgetTester tester) async {
+Future<void> expectFullExplorerList(
+  WidgetTester tester, {
+  bool allDifficulties = false,
+}) => expectExplorerCharts(tester, {
+  'floor', 'ceiling', 'below', 'above', 'single-tag', 'sibling', 'expert',
+  if (allDifficulties) ...['advanced', 'basic'],
+});
+
+Future<void> expectExplorerCharts(WidgetTester tester, Set<String> ids) async {
   final list = tester.widget<CustomScrollView>(find.byType(CustomScrollView));
   final position = list.controller!.position;
   final start = position.pixels;
@@ -26,14 +34,7 @@ Future<void> expectFullExplorerList(WidgetTester tester) async {
     expect(position.pixels, greaterThan(previous));
   }
 
-  expect(seen, {
-    const ValueKey('floor'),
-    const ValueKey('ceiling'),
-    const ValueKey('below'),
-    const ValueKey('above'),
-    const ValueKey('single-tag'),
-    const ValueKey('sibling'),
-  });
+  expect(seen, {for (final id in ids) ValueKey(id)});
   position.jumpTo(start);
   await tester.pump();
 }

@@ -4,7 +4,7 @@ import 'package:http/http.dart' as http;
 
 const explorerEtag = 'W/"chart-explorer-fixture"';
 
-// Both bounds match; each remaining chart fails a different filter condition.
+// The first two Master charts match both bounds and tags.
 const _charts = [
   (id: 'floor', song: 'Aurora', difficulty: 'master', level: 13.0, tags: [1, 2]),
   (id: 'ceiling', song: 'Beacon', difficulty: 'master', level: 13.5, tags: [1, 2]),
@@ -12,6 +12,9 @@ const _charts = [
   (id: 'above', song: 'Above', difficulty: 'master', level: 13.6, tags: [1, 2]),
   (id: 'single-tag', song: 'Partial', difficulty: 'master', level: 13.2, tags: [1]),
   (id: 'sibling', song: 'Aurora', difficulty: 'remaster', level: 13.4, tags: [1, 2]),
+  (id: 'expert', song: 'Expert Song', difficulty: 'expert', level: 10.0, tags: <int>[]),
+  (id: 'advanced', song: 'Advanced Song', difficulty: 'advanced', level: 7.0, tags: <int>[]),
+  (id: 'basic', song: 'Basic Song', difficulty: 'basic', level: 4.0, tags: <int>[]),
 ];
 
 http.Response explorerSnapshot() => http.Response(
