@@ -4,6 +4,7 @@ import 'data/repositories/catalog_repository.dart';
 import 'ui/chart_row.dart';
 import 'ui/explorer.dart';
 import 'ui/explorer_model.dart';
+import 'ui/navigation.dart';
 import 'ui/style.dart';
 
 void main() {
@@ -41,6 +42,6 @@ class MyApp extends StatelessWidget {
         ),
       ),
     ),
-    home: Explorer(openCatalog, coverBuilder),
+    home: AppNavigation(songs: Explorer(openCatalog, coverBuilder)),
   );
 }

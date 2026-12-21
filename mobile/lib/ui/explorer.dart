@@ -4,6 +4,7 @@ import '../domain/models/catalog.dart';
 import 'chart_row.dart';
 import 'explorer_model.dart';
 import 'filters.dart';
+import 'navigation.dart';
 import 'style.dart';
 
 class Explorer extends StatefulWidget {
@@ -67,18 +68,15 @@ class _ExplorerState extends State<Explorer> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          const Icon(Icons.graphic_eq, color: mint),
-          const SizedBox(width: 8),
-          const Expanded(child: Text('Chart Explorer', style: heading)),
-          IconButton(
+        AppTitle(
+          trailing: IconButton(
             tooltip: 'Favorites only',
             isSelected: f.favoritesOnly,
             selectedIcon: const Icon(Icons.favorite, color: Color(0xffff7798)),
             icon: const Icon(Icons.favorite_border),
             onPressed: () => model.apply(f, favoritesOnly: !f.favoritesOnly),
           ),
-        ]),
+        ),
         const SizedBox(height: 6),
         TextField(
           key: const ValueKey('search'),
@@ -136,17 +134,26 @@ class _ExplorerState extends State<Explorer> {
     ]),
   );
 
+  Widget status(Widget child) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+    child: Column(children: [
+      const AppTitle(),
+      const SizedBox(height: 48),
+      child,
+    ]),
+  );
+
   Widget results(BuildContext context, Widget? child) {
     if (model.readFailed) {
-      return message('Could not read charts', 'Retry', model.retryRead);
+      return status(message('Could not read charts', 'Retry', model.retryRead));
     }
     if (model.options == null) {
-      return ValueListenableBuilder(
+      return status(ValueListenableBuilder(
         valueListenable: model.sync,
         builder: (_, state, _) => state == SyncState.failed
             ? message('Could not load catalog', 'Retry', model.refresh)
             : const Center(child: CircularProgressIndicator(semanticsLabel: 'Loading catalog')),
-      );
+      ));
     }
     return RefreshIndicator(
       onRefresh: model.refresh,
@@ -182,10 +189,6 @@ class _ExplorerState extends State<Explorer> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(child: Center(child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 860),
-      child: ListenableBuilder(listenable: model, builder: results),
-    ))),
-  );
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: model, builder: results);
 }
