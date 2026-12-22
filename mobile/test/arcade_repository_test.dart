@@ -44,6 +44,19 @@ void main() {
     expect(matches, isNotEmpty);
     expect(matches.expand((match) => match.installations).map((item) => item.gameId),
         everyElement('maimai'));
+
+    // Use the supplied unfiltered URL, then exercise the same repository decoder.
+    final original = Uri.parse('https://miruku.dxrating.net/api/v1/arcades/venues?'
+        'minLatitude=10.5&maxLatitude=11&minLongitude=106.4&maxLongitude=106.95');
+    final exactQuery = _repository(MockClient((request) {
+      expect(request.url.path, '/custom/arcades/venues');
+      expect(request.url.queryParameters['games'], 'maimai');
+      return client.get(original, headers: request.headers);
+    }));
+    final originalMatches = await exactQuery.searchViewport(
+      ArcadeBounds(south: 10.5, north: 11, west: 106.4, east: 106.95),
+    );
+    expect(originalMatches, isNotEmpty);
   }, skip: Platform.environment['SOTERIADX_LIVE_ARCADES'] != '1');
 
   test('loads games from the configured API, preserving UTF-8', () async {

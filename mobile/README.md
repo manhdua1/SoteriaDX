@@ -39,15 +39,30 @@ or simulator.
   downloads a full snapshot to fill in the new metadata. Until then, fields
   not present in the old cache remain `Unknown`.
 
+## Arcade Map
+
+- Open **Profile > Arcade Map** to search the initial Ho Chi Minh City view
+  for maimai DX. Browsing does not request location. Pan or zoom anywhere,
+  then tap **Search this area**; changing games searches the current view.
+- **Near me** requests location only when tapped. Nearby results show
+  straight-line distances, searching 10, 50, then 100 km until matches are
+  found. If location is denied or unavailable, you can still browse manually.
+- Tap a marker or result for venue details and Google Maps directions. Status
+  and observation times are reports, not live availability. The heart saves a
+  venue snapshot, including all games at that venue, for offline access via
+  **Saved**. Live searches, map tiles, and external directions may need network
+  access. Venue data is from DXRating; map tiles are from OpenStreetMap.
+
 ## Verification
 
-From `mobile/`, run `flutter test` for the offline repository and Chart Explorer
-tests, and `flutter analyze` for static checks. The widget tests use a local
-fixture to check filters, immediate search updates and reduced-motion controls,
-favorites, tab state, retry, and scrollable chart details at phone and wide
-viewport sizes.
+From `mobile/`, run `flutter test --concurrency=1` for offline tests and
+`flutter analyze` for static checks. Widget tests use local fixtures for Chart
+Explorer flows and fake arcade API, location, favorites, tiles, and directions
+for Arcade Map flows, including compact phone layouts.
 
 Run `flutter test --concurrency=1 --dart-define=LIVE_CATALOG=true` with network
 access to also import the upstream catalog into temporary SQLite storage and
-verify its conditional ETag refresh. `flutter build apk --debug` builds the
-Android APK without installing it.
+verify its conditional ETag refresh. Set `SOTERIADX_LIVE_ARCADES=1` in the test
+process environment to also check live DXRating games and the Ho Chi Minh City
+venue query. `flutter build apk --debug` builds the Android APK without
+installing it.
