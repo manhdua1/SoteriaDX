@@ -8,9 +8,13 @@ or simulator.
 
 - Songs opens by default. Home, Play, Progress, and Profile preview planned
   features. Switching tabs preserves Songs search and filters.
-- Search by title, artist, or alias. Filters default to International and
-  Expert, Master, and Re:MASTER. Select multiple difficulties to match any of
-  them, or choose All in the Difficulty section to remove that restriction.
+- Results update as you type a title, artist, or alias, and clearing the search
+  immediately restores results under the current filters. The clear button is
+  available only when the search has text. Only the focus outline and clear
+  icon animate, and they skip animation when reduced motion is enabled.
+- Filters default to International and Expert, Master, and Re:MASTER. Select
+  multiple difficulties to match any of them, or choose All in the Difficulty
+  section to remove that restriction.
   Chart type, level, version, inclusive internal-level bounds, and every selected
   skill tag must match the same chart. Reset restores the filter defaults.
 - International, Japan, and China use their regional chart levels and versions.
@@ -39,8 +43,9 @@ or simulator.
 
 From `mobile/`, run `flutter test` for the offline repository and Chart Explorer
 tests, and `flutter analyze` for static checks. The widget tests use a local
-fixture to check filters, alias search, favorites, tab state, retry, and
-scrollable chart details at phone and wide viewport sizes.
+fixture to check filters, immediate search updates and reduced-motion controls,
+favorites, tab state, retry, and scrollable chart details at phone and wide
+viewport sizes.
 
 Run `flutter test --concurrency=1 --dart-define=LIVE_CATALOG=true` with network
 access to also import the upstream catalog into temporary SQLite storage and

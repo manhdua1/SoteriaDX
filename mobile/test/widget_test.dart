@@ -41,7 +41,7 @@ void main() {
 
     final search = find.byKey(const ValueKey('search'));
     await tester.enterText(search, 'no such chart');
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
     expect(find.text('No matching charts'), findsOneWidget);
     expect(find.byType(ChartRow), findsNothing);
 

@@ -200,6 +200,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final reducedMotion in [false, true]) {
+    testWidgets('search updates on the next frame (reduced motion: $reducedMotion)', (
+      tester,
+    ) async {
+      tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+          FakeAccessibilityFeatures(disableAnimations: reducedMotion);
+      addTearDown(tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await tester.runAsync(seedCatalog);
+      await mount(tester);
+      await tester.pumpAndSettle();
+
+      final search = _key('search');
+      final clear = find.byTooltip('Clear search');
+      final outline = find.ancestor(of: search, matching: find.byType(AnimatedContainer));
+      TextField searchField() => tester.widget<TextField>(search);
+      AnimatedOpacity clearFade() {
+        final suffix = searchField().decoration!.suffixIcon!;
+        return tester.widget<AnimatedOpacity>(find.descendant(
+          of: find.byWidget(suffix),
+          matching: find.byType(AnimatedOpacity),
+        ));
+      }
+
+      void expectClearHidden() {
+        expect(clearFade().opacity, 0);
+        expect(clear, findsNothing);
+        expect(find.bySemanticsLabel('Clear search'), findsNothing);
+      }
+
+      expectClearHidden();
+      expect(clearFade().duration,
+          reducedMotion ? Duration.zero : const Duration(milliseconds: 100));
+      expect(tester.widget<AnimatedContainer>(outline).duration,
+          reducedMotion ? Duration.zero : const Duration(milliseconds: 120));
+      await tester.showKeyboard(search);
+
+      tester.testTextInput.enterText('nOrThErN');
+      await tester.pump();
+      expect(find.byType(ChartRow), findsNWidgets(2));
+      expect(_key('floor'), findsOneWidget);
+      expect(_key('sibling'), findsOneWidget);
+      expect(_key('ceiling'), findsNothing);
+      expect(clear.hitTestable(), findsOneWidget);
+
+      tester.testTextInput.enterText('no such chart');
+      tester.testTextInput.enterText('Beacon');
+      await tester.pump();
+      expect(find.byType(ChartRow), findsOneWidget);
+      expect(_key('ceiling'), findsOneWidget);
+      expect(_key('floor'), findsNothing);
+
+      await tester.tap(clear);
+      await tester.pump();
+      expect(searchField().controller!.text, isEmpty);
+      expect(_key('floor'), findsOneWidget);
+      expect(_key('ceiling'), findsOneWidget);
+      expect(find.text('Filters (3)'), findsOneWidget);
+      expectClearHidden();
+      await expectFullExplorerList(tester);
+    }, semanticsEnabled: true);
+  }
+
   testWidgets('alias search, shared song heart, favorites and chart details', (
     tester,
   ) async {
@@ -208,8 +270,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(_key('search'), 'nOrThErN lIgHtS');
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.byType(ChartRow), findsNWidgets(2));
     expect(find.text('Aurora'), findsNWidgets(2));
     expect(find.text('Beacon'), findsNothing);
@@ -234,7 +295,7 @@ void main() {
     }
 
     await tester.tap(find.byTooltip('Clear search'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
     await tester.tap(find.byTooltip('Favorites only'));
     await tester.pumpAndSettle();
     expect(find.byType(ChartRow), findsNWidgets(2));
@@ -343,8 +404,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Apply filters'));
     await tester.pumpAndSettle();
     await tester.enterText(_key('search'), 'Unknown Details Song');
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await tester.pump();
     await tester.tap(_key('unknown-details'));
     await tester.pumpAndSettle();
 
@@ -381,8 +441,7 @@ void main() {
     expect(find.text('Planned features'), findsNothing);
 
     await tester.enterText(_key('search'), 'Northern Lights');
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(_key('sibling'), findsOneWidget);
     await tester.tap(_key('filters'));
     await tester.pumpAndSettle();
