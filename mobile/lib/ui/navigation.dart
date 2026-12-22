@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'arcade_map.dart';
 import 'style.dart';
 
 enum _Tab {
@@ -26,7 +27,6 @@ enum _Tab {
     (Icons.account_circle_outlined, 'Account'),
     (Icons.sync, 'Sync'),
     (Icons.settings_outlined, 'Settings'),
-    (Icons.map_outlined, 'Arcade Map'),
   ]);
 
   const _Tab(this.title, this.icon, this.activeIcon, this.features);
@@ -38,9 +38,10 @@ enum _Tab {
 }
 
 class AppNavigation extends StatefulWidget {
-  const AppNavigation({super.key, required this.songs});
+  const AppNavigation({super.key, required this.songs, this.arcadeBuilder});
 
   final Widget songs;
+  final WidgetBuilder? arcadeBuilder;
 
   @override
   State<AppNavigation> createState() => _AppNavigationState();
@@ -69,7 +70,7 @@ class _AppNavigationState extends State<AppNavigation> {
               for (final tab in _Tab.values)
                 TickerMode(
                   enabled: tab == selected,
-                  child: tab == _Tab.songs ? widget.songs : _Preview(tab),
+                  child: tab == _Tab.songs ? widget.songs : _Preview(tab, widget.arcadeBuilder),
                 ),
             ],
           ),
@@ -127,9 +128,10 @@ class AppTitle extends StatelessWidget {
 }
 
 class _Preview extends StatelessWidget {
-  const _Preview(this.tab);
+  const _Preview(this.tab, this.arcadeBuilder);
 
   final _Tab tab;
+  final WidgetBuilder? arcadeBuilder;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -143,6 +145,18 @@ class _Preview extends StatelessWidget {
         child: Text(tab.title, style: heading.copyWith(fontSize: 30)),
       ),
       const SizedBox(height: 8),
+      if (tab == _Tab.profile) ...[
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.map_outlined, color: mint),
+          title: const Text('Arcade Map'),
+          trailing: const Icon(Icons.chevron_right, color: quiet),
+          onTap: () => Navigator.push(context, MaterialPageRoute<void>(
+            builder: arcadeBuilder ?? (_) => const ArcadeMap(),
+          )),
+        ),
+        const SizedBox(height: 12),
+      ],
       Text('Planned features', style: label.copyWith(color: mint)),
       const SizedBox(height: 16),
       for (final (icon, name) in tab.features) ...[

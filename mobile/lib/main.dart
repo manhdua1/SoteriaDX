@@ -17,10 +17,12 @@ class MyApp extends StatelessWidget {
     super.key,
     this.openCatalog = CatalogRepository.open,
     this.coverBuilder = catalogCover,
+    this.arcadeBuilder,
   });
 
   final OpenCatalog openCatalog;
   final CoverBuilder coverBuilder;
+  final WidgetBuilder? arcadeBuilder;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -42,6 +44,9 @@ class MyApp extends StatelessWidget {
         ),
       ),
     ),
-    home: AppNavigation(songs: Explorer(openCatalog, coverBuilder)),
+    home: AppNavigation(
+      songs: Explorer(openCatalog, coverBuilder),
+      arcadeBuilder: arcadeBuilder,
+    ),
   );
 }
