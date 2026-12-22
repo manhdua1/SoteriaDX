@@ -19,6 +19,7 @@ class Explorer extends StatefulWidget {
 class _ExplorerState extends State<Explorer> {
   late final model = ExplorerModel(widget.open);
   final search = TextEditingController();
+  final searchFocus = FocusNode();
   final scroll = ScrollController();
   int generation = 0;
 
@@ -39,6 +40,7 @@ class _ExplorerState extends State<Explorer> {
   void dispose() {
     model.dispose();
     scroll.dispose();
+    searchFocus.dispose();
     search.dispose();
     super.dispose();
   }
@@ -56,8 +58,51 @@ class _ExplorerState extends State<Explorer> {
 
   void clear() {
     search.clear();
-    model.search('');
-    model.apply(CatalogFilter(difficulties: const []));
+    model.apply(CatalogFilter(difficulties: const []), search: '');
+  }
+
+  Widget searchField() {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final empty = search.text.isEmpty;
+    return ListenableBuilder(
+      listenable: searchFocus,
+      builder: (_, child) => AnimatedContainer(
+        duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 120),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: searchFocus.hasFocus ? mint : line),
+        ),
+        child: child,
+      ),
+      child: TextField(
+        key: const ValueKey('search'),
+        controller: search,
+        focusNode: searchFocus,
+        onChanged: model.search,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: 'Title, artist or alias',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: SizedBox.square(
+            dimension: 48,
+            child: AnimatedOpacity(
+              opacity: empty ? 0 : 1,
+              duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 100),
+              child: empty
+                  ? const IgnorePointer(child: Icon(Icons.close))
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () {
+                        search.clear();
+                        model.search('');
+                      },
+                      icon: const Icon(Icons.close),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget controls() {
@@ -78,27 +123,7 @@ class _ExplorerState extends State<Explorer> {
           ),
         ),
         const SizedBox(height: 6),
-        TextField(
-          key: const ValueKey('search'),
-          controller: search,
-          onChanged: model.search,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: 'Title, artist or alias',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: ValueListenableBuilder(
-              valueListenable: search,
-              builder: (_, value, _) => value.text.isEmpty ? const SizedBox.shrink() : IconButton(
-                tooltip: 'Clear search',
-                onPressed: () {
-                  search.clear();
-                  model.search('');
-                },
-                icon: const Icon(Icons.close),
-              ),
-            ),
-          ),
-        ),
+        searchField(),
         Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton.icon(onPressed: filters, icon: const Icon(Icons.public, size: 18),

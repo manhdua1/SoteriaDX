@@ -17,9 +17,7 @@ class ExplorerModel extends ChangeNotifier {
   final sync = ValueNotifier(SyncState.ready);
   final _hearts = <String, ValueNotifier<bool>>{};
   final _writing = <String>{};
-  Timer? _debounce;
   bool _disposed = false;
-  String _search = '';
   CatalogFilter _filter = CatalogFilter();
   CatalogOptions? _options;
   final _rows = <CatalogChart>[];
@@ -68,18 +66,13 @@ class ExplorerModel extends ChangeNotifier {
   SyncState get _failureState =>
       _options == null ? SyncState.failed : SyncState.offline;
 
-  void search(String text) {
-    _search = text;
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () => apply(_filter));
-  }
+  void search(String text) => apply(_filter, search: text);
 
-  void apply(CatalogFilter next, {bool? favoritesOnly}) {
-    _debounce?.cancel();
+  void apply(CatalogFilter next, {bool? favoritesOnly, String? search}) {
     final changed = next.server != _filter.server;
     _filter = CatalogFilter(
       server: next.server,
-      search: _search,
+      search: search ?? _filter.search,
       favoritesOnly: favoritesOnly ?? next.favoritesOnly,
       level: next.level,
       minInternalLevel: next.minInternalLevel,
@@ -151,7 +144,6 @@ class ExplorerModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _debounce?.cancel();
     for (final heart in _hearts.values) {
       heart.dispose();
     }
