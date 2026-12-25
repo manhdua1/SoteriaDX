@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "songs": [
+    {
+      "title": "Fixture Alpha",
+      "artist": "Fixture Lab",
+      "sheets": [
+        {"id": "dsht_2222222222", "type": "dx", "difficulty": "expert"},
+        {"id": "dsht_3333333333", "type": "std", "difficulty": "expert"},
+        {"id": "dsht_4444444444", "type": "dx", "difficulty": "master"}
+      ]
+    }
+  ]
+}

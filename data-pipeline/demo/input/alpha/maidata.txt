@@ -1,0 +1,10 @@
+&title=Fixture Alpha
+&artist=Fixture Lab
+&first=-0.1255
+&type=DX
+&inote_4=(120){4},
+,,,
+E
+&inote_5=
+(180){4},
+E
