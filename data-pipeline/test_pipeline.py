@@ -1,9 +1,10 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 import gzip
 import hashlib
 import io
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,9 @@ import pipeline
 DX = 'dsht_2222222222'
 STD = 'dsht_3333333333'
 MASTER = 'dsht_4444444444'
+BASIC = 'dsht_5555555555'
+ADVANCED = 'dsht_6666666666'
+REMASTER = 'dsht_7777777777'
 DEMO = pipeline.ROOT / 'demo'
 
 
@@ -41,6 +45,15 @@ class PipelineTest(unittest.TestCase):
     def read(self, name):
         return json.loads((self.output / name).read_bytes())
 
+    def set_catalog_difficulty(self, sheet_id, difficulty):
+        root = json.loads(self.catalog.read_bytes())
+        sheets = root['songs'][0]['sheets']
+        sheets[:] = [sheet for sheet in sheets if sheet['id'] != sheet_id]
+        if difficulty is not None:
+            sheets.append(dict(id=sheet_id, type='dx', difficulty=difficulty))
+        self.catalog = self.root / 'dxdata.json'
+        self.catalog.write_text(json.dumps(root), encoding='utf-8')
+
     def test_demo_exports_and_manifest_last(self):
         replaced = []
         replace = Path.replace
@@ -55,6 +68,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual({p.name for p in self.output.iterdir()}, pipeline.OUTPUTS)
         self.assertEqual(report, self.read('report.json'))
         self.assertEqual(report['counts']['inserted'], 3)
+        self.assertEqual(report['counts']['records'], 4)
         previews = self.read('previews.json')
         self.assertEqual((previews['schemaVersion'], previews['totalCharts']), (1, 3))
         self.assertEqual(list(previews['charts']), [DX, STD, MASTER])
@@ -67,6 +81,63 @@ class PipelineTest(unittest.TestCase):
         for name, size in report['bytes'].items():
             self.assertEqual((self.output / name).stat().st_size, size)
         self.assertEqual(set(report['bytes']), pipeline.OUTPUTS)
+
+    def test_ignores_lower_difficulties_before_mapping_or_validation(self):
+        self.set_catalog_difficulty(REMASTER, 'remaster')
+        lower_only = self.inputs / 'lower'
+        lower_only.mkdir()
+        (lower_only / 'maidata.txt').write_text(
+            '&inote_2=invalid\n&inote_2=duplicate\n&inote_3=invalid\n', encoding='utf-8')
+        (self.inputs / 'maidata.txt').write_text(
+            f'&first=0\n&inote_6=(120){{4}},E\n&sheetId_6={REMASTER}\n'
+            '&inote_3=invalid\n&inote_3=duplicate\n&sheetId_3=invalid\n', encoding='utf-8')
+        self.write_records('a.json', [dict(sheetId=BASIC), dict(sheetId=ADVANCED),
+                                      dict(difficulty='BAS'), dict(difficulty='advanced'),
+                                      dict(sheetId=DX, difficulty='ADV'), example()])
+        counts = self.build()['counts']
+        self.assertEqual((counts['files'], counts['records'], counts['acceptedSheets']), (3, 2, 2))
+        self.assertEqual((counts['rejectedFiles'], counts['rejectedRecords'], counts['blockedRecords']),
+                         (0, 0, 0))
+        self.assertEqual(self.read('unmatched.json'), [])
+        self.assertEqual(set(self.read('manifest.json')['charts']), {DX, REMASTER})
+        with closing(sqlite3.connect(self.state)) as db:
+            self.assertEqual({row[0] for row in db.execute('SELECT sheet_id FROM chart_previews')},
+                             {DX, REMASTER})
+
+    def test_legacy_rows_are_preserved_and_visibility_changes_bump_revision(self):
+        self.write_records('a.json', example())
+        self.build()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('DROP TABLE pipeline_hidden_sheets')
+            db.execute('''INSERT INTO chart_previews
+                (sheet_id, simai, initial_bpm, offset_ms, checksum, updated_at)
+                VALUES (?, '(90){4},E', 90, 0, 'legacy-checksum', 'legacy-timestamp')''', (BASIC,))
+            legacy_row = db.execute('SELECT * FROM chart_previews WHERE sheet_id = ?', (BASIC,)).fetchone()
+        (self.inputs / 'a.json').unlink()
+        counts = self.build()['counts']
+        self.assertEqual((counts['acceptedSheets'], counts['retainedSheets'], counts['totalCharts']), (0, 1, 1))
+        self.assertEqual(self.read('manifest.json'), {'revision': 3, 'charts': {DX: 1}})
+        previews = self.read('previews.json')
+        self.assertEqual(previews['updatedAt'], previews['charts'][DX]['updatedAt'])
+        self.assertEqual(previews['totalCharts'], 1)
+        self.assertNotIn(BASIC, previews['charts'])
+        self.assertEqual(gzip.decompress((self.output / 'previews.json.gz').read_bytes()),
+                         (self.output / 'previews.json').read_bytes())
+        self.assertEqual(self.build()['revision'], 3)
+
+        with closing(sqlite3.connect(self.state)) as db:
+            self.assertEqual(db.execute('SELECT * FROM chart_previews WHERE sheet_id = ?', (BASIC,)).fetchone(),
+                             legacy_row)
+        self.set_catalog_difficulty(DX, 'advanced')
+        self.assertEqual(self.build()['counts']['retainedSheets'], 0)
+        self.assertEqual(self.read('manifest.json'), {'revision': 4, 'charts': {}})
+        self.assertIsNone(self.read('previews.json')['updatedAt'])
+        self.set_catalog_difficulty(DX, 'expert')
+        self.assertEqual(self.build()['counts']['retainedSheets'], 1)
+        self.assertEqual(self.read('manifest.json'), {'revision': 5, 'charts': {DX: 1}})
+        self.set_catalog_difficulty(DX, None)
+        self.assertEqual(self.build()['counts']['totalCharts'], 0)
+        self.assertEqual(self.read('manifest.json'), {'revision': 6, 'charts': {}})
 
     def test_publish_failure_leaves_manifest_and_rerun_repairs(self):
         self.write_records('a.json', example())
@@ -123,14 +194,14 @@ class PipelineTest(unittest.TestCase):
     def test_metadata_normalization_and_ambiguity(self):
         record = example(title='  ＦＩＸＴＵＲＥ ALPHA ', artist='fixture LAB', type='ＤＸ', difficulty='EXP')
         del record['sheetId']
-        ambiguous_id = 'dsht_5555555555'
+        ambiguous_id = REMASTER
         root = json.loads(self.catalog.read_bytes())
         root['songs'][0]['sheets'].append(dict(id=ambiguous_id, type='dx', difficulty='expert'))
         self.catalog = self.root / 'dxdata.json'
         self.catalog.write_text(json.dumps(root), encoding='utf-8')
         self.write_records('a.json', [record, {**record, 'sheetId': DX}, {**record, 'type': 'std'},
                                       {**record, 'type': 'std', 'title': 'Unknown'},
-                                      example(sheetId='dsht_6666666666')])
+                                      example(sheetId='dsht_8888888888')])
         self.build()
         self.assertEqual(set(self.read('manifest.json')['charts']), {DX, STD})
         self.assertEqual([r['reason'] for r in self.read('unmatched.json')],

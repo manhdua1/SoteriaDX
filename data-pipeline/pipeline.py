@@ -25,9 +25,13 @@ CATALOG_URL = 'https://miruku.dxrating.net/api/v1/dxdata'
 SHEET_ID = re.compile(r'dsht_[23456789abcdefghjkmnpqrstvwxyz]{10}')
 MAX_SAFE_INT = 2**53 - 1
 DIFFICULTIES = ('basic', 'advanced', 'expert', 'master', 'remaster')
+PREVIEW_DIFFICULTIES = frozenset(DIFFICULTIES[2:])
+IGNORED_DIFFICULTIES = frozenset(DIFFICULTIES[:2])
 TYPES = {'std': 'std', 'standard': 'std', 'dx': 'dx', 'deluxe': 'dx'}
 FIELD = re.compile(r'^[ \t]*&([A-Za-z][A-Za-z0-9_]*)[ \t]*=([^\n]*)', re.M)
 INOTE = re.compile(r'inote_([2-6])')
+IGNORED_MAIDATA_FIELDS = {f'{field}_{number}' for field in ('inote', 'type', 'sheetid')
+                          for number in (2, 3)}
 NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?'
 INITIAL = re.compile(r'^\(\s*(' + NUMBER + r')\s*\)')
 GRID = re.compile(r'\{\s*[1-9][0-9]*\s*\}')
@@ -223,8 +227,15 @@ def maidata(text):
     text = text.replace('\r\n', '\n').replace('\r', '\n')
     fields = {}
     headers = list(FIELD.finditer(text))
+    names = {header[1].lower() for header in headers}
+    if not names.intersection(('inote_4', 'inote_5', 'inote_6')):
+        if names.intersection(('inote_2', 'inote_3')):
+            return []
+        raise Rejected('no_supported_inote')
     for index, header in enumerate(headers):
         name = header[1].lower()
+        if name in IGNORED_MAIDATA_FIELDS:
+            continue
         if name in fields:
             raise Rejected('duplicate_maidata_field')
         if INOTE.fullmatch(name):
@@ -234,7 +245,7 @@ def maidata(text):
             fields[name] = header[2].strip()
 
     records = []
-    for number, difficulty in enumerate(DIFFICULTIES, 2):
+    for number, difficulty in enumerate(DIFFICULTIES[2:], 4):
         name = f'inote_{number}'
         if name not in fields:
             continue
@@ -249,8 +260,6 @@ def maidata(text):
         if f'sheetid_{number}' in fields:
             record['sheetId'] = fields[f'sheetid_{number}']
         records.append((name, record))
-    if not records:
-        raise Rejected('no_supported_inote')
     return records
 
 
@@ -282,6 +291,7 @@ def collect(root, catalog, catalog_path):
     for path in input_paths(root, catalog_path):
         counts['files'] += 1
         source = {'file': path.relative_to(root).as_posix()}
+        is_json = path.suffix.lower() == '.json'
         try:
             if path.is_symlink() or path.resolve() != path or not path.is_file():
                 raise Rejected('non_regular_input')
@@ -304,17 +314,22 @@ def collect(root, catalog, catalog_path):
             continue
 
         for label, record in records:
+            claimed_id = record.get('sheetId') if isinstance(record, dict) else None
+            catalog_key = catalog[0].get(claimed_id) if isinstance(claimed_id, str) else None
+            if is_json and isinstance(record, dict) and (
+                    metadata('difficulty', record.get('difficulty')) in IGNORED_DIFFICULTIES
+                    or (catalog_key is not None and catalog_key[-1] in IGNORED_DIFFICULTIES)):
+                continue
             counts['records'] += 1
             location = {**source, 'record': label}
             sheet_id = None
             try:
                 if not isinstance(record, dict):
                     raise Rejected('invalid_record')
-                claimed_id = record.get('sheetId')
-                if isinstance(claimed_id, str) and claimed_id in catalog[0]:
+                if catalog_key is not None:
                     sheet_id = claimed_id
                 sheet_id = identify(record, catalog)
-                if path.suffix.lower() == '.json' and 'first' in record:
+                if is_json and 'first' in record:
                     raise Rejected('use_offset_ms_in_json')
                 payload, checksum = canonical_payload(record)
             except Rejected as error:
@@ -342,7 +357,7 @@ def collect(root, catalog, catalog_path):
     return accepted, issues, counts
 
 
-def stage(path, accepted, counts):
+def stage(path, accepted, counts, eligible_ids):
     path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     counts.update(inserted=0, updated=0, unchanged=0)
@@ -351,6 +366,8 @@ def stage(path, accepted, counts):
             db.executescript('BEGIN IMMEDIATE;\n' + MIGRATION.read_text(encoding='utf-8') + '\nCOMMIT;')
         with db:
             db.execute('BEGIN IMMEDIATE')
+            # Legacy state exported every active sheet, so its initial hidden set is empty.
+            db.execute('CREATE TABLE IF NOT EXISTS pipeline_hidden_sheets (sheet_id TEXT PRIMARY KEY)')
             for sheet_id, (payload, checksum) in accepted.items():
                 old = db.execute('SELECT checksum, active FROM chart_previews WHERE sheet_id = ?',
                                  (sheet_id,)).fetchone()
@@ -365,18 +382,29 @@ def stage(path, accepted, counts):
                       checksum=excluded.checksum, updated_at=excluded.updated_at, active=1''',
                            (sheet_id, payload['simai'], payload['initialBpm'], payload['offsetMs'], checksum, now))
                 counts['updated' if old else 'inserted'] += 1
-            revision, = db.execute('SELECT revision FROM preview_state WHERE id = 1').fetchone()
             charts = {}
+            hidden = set()
             latest = (0, None)
             for sheet_id, simai, bpm, offset, checksum, version, updated in db.execute('''
                 SELECT p.sheet_id, p.simai, p.initial_bpm, p.offset_ms, p.checksum,
                        v.version, p.updated_at
                 FROM active_preview_versions v JOIN chart_previews p USING (sheet_id)
                 ORDER BY p.sheet_id'''):
+                if sheet_id not in eligible_ids:
+                    hidden.add(sheet_id)
+                    continue
                 charts[sheet_id] = dict(sheetId=sheet_id, simai=simai, initialBpm=bpm, offsetMs=offset,
                                         checksum=checksum, version=version, updatedAt=updated)
                 if version > latest[0]:
                     latest = (version, updated)
+            previous_hidden = {sheet_id for sheet_id, in db.execute('SELECT sheet_id FROM pipeline_hidden_sheets')}
+            if hidden != previous_hidden:
+                # Visibility changes invalidate the manifest without touching chart payloads or versions.
+                db.execute('UPDATE preview_state SET revision = revision + 1 WHERE id = 1')
+                db.execute('DELETE FROM pipeline_hidden_sheets')
+                db.executemany('INSERT INTO pipeline_hidden_sheets VALUES (?)',
+                               ((sheet_id,) for sheet_id in hidden))
+            revision, = db.execute('SELECT revision FROM preview_state WHERE id = 1').fetchone()
     counts['acceptedSheets'] = len(accepted)
     counts['retainedSheets'] = len(charts.keys() - accepted.keys())
     counts['totalCharts'] = len(charts)
@@ -432,7 +460,8 @@ def run(inputs, catalog_path, state, output):
         raise ValueError('Output must be dedicated to the five preview artifacts')
     catalog = load_catalog(catalog_path)
     accepted, issues, counts = collect(inputs, catalog, catalog_path)
-    snapshot = stage(state, accepted, counts)
+    eligible_ids = {sheet_id for sheet_id, key in catalog[0].items() if key[-1] in PREVIEW_DIFFICULTIES}
+    snapshot = stage(state, accepted, counts, eligible_ids)
     return publish(output, snapshot, issues, counts)
 
 

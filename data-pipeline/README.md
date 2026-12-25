@@ -17,8 +17,9 @@ python -m unittest -v
 
 Nếu Python không có trên `PATH` nhưng đã được cài bằng `uv`, thay `python` bằng
 `uv run --no-project --offline --python 3.13 python`. Demo sạch tạo 3 preview và
-1 mục `missing_metadata` do cố ý bỏ kiểu chart. Lần chạy tiếp theo giữ nguyên
-revision và version, báo 3 mục `unchanged`.
+1 mục `missing_metadata` do cố ý bỏ kiểu chart. Các mẫu BASIC và ADVANCED
+không được nhập. Lần chạy tiếp theo giữ nguyên revision và version, báo 3 mục
+`unchanged`.
 
 ## Dữ liệu đầu vào
 
@@ -40,8 +41,10 @@ tài nguyên mà metadata trỏ đến. Không cần mạng nếu dùng snapshot
 
 ### `maidata.txt`
 
-Đọc `&title`, `&artist`, `&first` (độ lệch tính bằng giây, có dấu) và Simai nhiều
-dòng trong `&inote_2` đến `&inote_6`, tương ứng Basic đến Re:MASTER. `&first`
+Chỉ nhập EXPERT, MASTER và Re:MASTER, tương ứng Simai nhiều dòng trong
+`&inote_4`, `&inote_5` và `&inote_6`. Bỏ qua `&inote_2` (BASIC) và `&inote_3`
+(ADVANCED); tệp chỉ có các mức này không báo lỗi. Đọc `&title`, `&artist` và
+`&first` (độ lệch tính bằng giây, có dấu). `&first`
 được đổi sang mili giây, làm tròn đến số nguyên gần nhất; ở đúng điểm giữa thì
 làm tròn ra xa 0. BPM lấy từ chỉ thị `(BPM)` đầu chart, không dùng BPM lúc đổi
 nhịp hay BPM trong catalog.
@@ -59,12 +62,16 @@ Mỗi tệp chứa một object hoặc mảng các object. Ví dụ chỉ chứa
 {"sheetId":"dsht_2222222222","simai":"(120){4},,,E","initialBpm":120,"offsetMs":-126}
 ```
 
-- Dùng `sheetId` hợp lệ có trong catalog; mọi metadata đi kèm phải khớp với ID.
+- Bỏ qua BASIC hoặc ADVANCED trước khi kiểm tra mapping và nội dung, dù độ khó
+  được ghi trực tiếp (`basic`/`bas`, `advanced`/`adv`) hay xác định từ `sheetId`
+  trong catalog.
+- Với chart được nhập, dùng `sheetId` hợp lệ có trong catalog; mọi metadata đi
+  kèm phải khớp với ID.
   Nếu không có ID, bắt buộc đủ `title`, `artist`, `type`, `difficulty` ở cùng cấp
   và chỉ có đúng một kết quả sau khi chuẩn hoá Unicode NFKC, casefold và cắt
   khoảng trắng hai đầu. `type` nhận `dx`/`deluxe` hoặc `std`/`standard`;
-  `difficulty` nhận `basic`, `advanced`, `expert`, `master`, `remaster` hoặc
-  `bas`, `adv`, `exp`, `mas`, `re:master`, `re:mas`.
+  `difficulty` nhận `expert`, `master`, `remaster` hoặc `exp`, `mas`,
+  `re:master`, `re:mas`.
 - `initialBpm` là số hữu hạn lớn hơn 0, phải trùng BPM mở đầu trong `simai`.
   `offsetMs` là số nguyên có dấu trong khoảng `±9007199254740991`.
 - Kiểm tra cấu trúc cơ bản: BPM mở đầu, chia nhịp `{N}` dương, các cặp ngoặc
@@ -79,7 +86,12 @@ thực), `offsetMs` và `simai`. Simai được chuẩn hoá xuống dòng LF, b
 `||` và khoảng trắng cuối dòng/ngoài khối; không cố quy các cách viết Simai tương
 đương về một dạng. Bản ghi cùng sheet ID và checksum được gộp; nếu nội dung khác
 nhau hoặc có bản lỗi cùng ID đã xác định, không cập nhật sheet đó. Bản cũ và các
-sheet thiếu đầu vào vẫn được giữ. Không có thao tác xoá tự động.
+sheet thiếu đầu vào vẫn được giữ. Không có thao tác xoá tự động. Chỉ xuất các
+sheet đang hoạt động mà catalog hiện tại xác nhận là EXPERT, MASTER hoặc
+Re:MASTER, kể cả khi thiếu đầu vào ở lần chạy này. Simai cũ ở độ khó thấp hoặc
+có ID không còn trong catalog vẫn nằm nguyên trong SQLite, nhưng không xuất.
+Khi bộ lọc làm thay đổi sheet nào được nhìn thấy, revision của manifest tăng
+ngay cả khi nội dung và version từng chart không đổi.
 
 Thư mục xuất dành riêng cho đúng 5 tệp:
 
@@ -89,7 +101,7 @@ Thư mục xuất dành riêng cho đúng 5 tệp:
 | `previews.json.gz` | Cùng byte JSON sau khi giải nén; gzip không ghi timestamp của lần chạy. |
 | `manifest.json` | `revision` và bảng `charts` ánh xạ sheet ID sang version theo API manifest. |
 | `unmatched.json` | Danh sách vị trí và mã lỗi; không chép lại nội dung chart. |
-| `report.json` | Revision, số lượng theo trạng thái và kích thước byte của cả 5 tệp. `blockedRecords` đếm bản hợp lệ bị chặn bởi đầu vào trùng; `retainedSheets` đếm sheet cũ không được chấp nhận từ lần chạy này. |
+| `report.json` | Revision, số lượng theo trạng thái và kích thước byte của cả 5 tệp. `files` đếm tệp đã quét; các dòng BASIC/ADVANCED bị bỏ qua không tính vào `records` hay lỗi mapping. `blockedRecords` đếm bản hợp lệ bị chặn bởi đầu vào trùng; `retainedSheets` đếm sheet có trong bản xuất nhưng không được chấp nhận từ đầu vào lần này. |
 
 JSON được sắp xếp khoá. CLI ghi và đồng bộ các tệp tạm trước khi thay từng tệp,
 thay `manifest.json` cuối cùng. Việc thay thế là nguyên tử theo từng tệp, không

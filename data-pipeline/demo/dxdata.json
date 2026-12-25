@@ -7,7 +7,9 @@
       "sheets": [
         {"id": "dsht_2222222222", "type": "dx", "difficulty": "expert"},
         {"id": "dsht_3333333333", "type": "std", "difficulty": "expert"},
-        {"id": "dsht_4444444444", "type": "dx", "difficulty": "master"}
+        {"id": "dsht_4444444444", "type": "dx", "difficulty": "master"},
+        {"id": "dsht_5555555555", "type": "dx", "difficulty": "basic"},
+        {"id": "dsht_6666666666", "type": "dx", "difficulty": "advanced"}
       ]
     }
   ]

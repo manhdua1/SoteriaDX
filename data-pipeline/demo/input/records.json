@@ -1,4 +1,6 @@
 [
   {"sheetId":"dsht_3333333333","type":"standard","simai":"(96){4},,,E","initialBpm":96,"offsetMs":25},
+  {"sheetId":"dsht_5555555555","simai":"(96){4},,,E","initialBpm":96,"offsetMs":0},
+  {"title":"Fixture Alpha","artist":"Fixture Lab","type":"dx","difficulty":"ADV","simai":"(96){4},,,E","initialBpm":96,"offsetMs":0},
   {"title":"Fixture Alpha","artist":"Fixture Lab","difficulty":"expert","simai":"(96){4},,,E","initialBpm":96,"offsetMs":0}
 ]

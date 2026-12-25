@@ -2,6 +2,8 @@
 &artist=Fixture Lab
 &first=-0.1255
 &type=DX
+&inote_2=(120){4},,,E
+&inote_3=(120){4},,,E
 &inote_4=(120){4},
 ,,,
 E
