@@ -1,0 +1,8 @@
+/input/
+/output/
+/state/
+/demo-output/
+/demo-state/
+__pycache__/
+*.py[cod]
+*.sqlite*
