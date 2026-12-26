@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/achievement_rating.dart';
 import '../domain/models/catalog.dart';
+import 'chart_preview.dart';
 import 'style.dart';
 
 const _amber = Color(0xffffcd56);
@@ -14,9 +15,10 @@ String _value(Object? value) {
 }
 
 class ChartDetails extends StatelessWidget {
-  const ChartDetails(this.chart, {super.key});
+  const ChartDetails(this.chart, {super.key, this.previewLoader});
 
   final CatalogChart chart;
+  final PreviewLoader? previewLoader;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +45,15 @@ class ChartDetails extends StatelessWidget {
       }
 
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (supportsPreview(chart))
+          FilledButton.tonalIcon(
+            key: ValueKey('preview:${chart.chartId}'),
+            icon: const Icon(Icons.play_circle_outline),
+            label: const Text('Chart preview'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => ChartPreview(chart, loader: previewLoader),
+            )),
+          ),
         const SizedBox(height: 12),
         _rule,
         field('Genre', Text(_value(chart.category))),

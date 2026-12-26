@@ -1,0 +1,408 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../data/repositories/preview_repository.dart';
+import '../domain/models/catalog.dart';
+import 'preview_board.dart';
+import 'style.dart';
+
+typedef PreviewLoader = Future<PreviewResult> Function(String chartId);
+
+bool supportsPreview(CatalogChart chart) => const {
+  ChartDifficulty.expert,
+  ChartDifficulty.master,
+  ChartDifficulty.remaster,
+}.contains(chart.difficulty);
+
+Future<PreviewResult> _load(String id) async {
+  final repository = await PreviewRepository.open();
+  try {
+    return await repository.load(id);
+  } finally {
+    await repository.close();
+  }
+}
+
+class ChartPreview extends StatefulWidget {
+  const ChartPreview(this.chart, {super.key, this.loader});
+
+  final CatalogChart chart;
+  final PreviewLoader? loader;
+
+  @override
+  State<ChartPreview> createState() => _ChartPreviewState();
+}
+
+class _ChartPreviewState extends State<ChartPreview> {
+  late Future<PreviewResult> request = fetch();
+
+  Future<PreviewResult> fetch() async =>
+      (widget.loader ?? _load)(widget.chart.chartId);
+
+  @override
+  void didUpdateWidget(ChartPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chart.chartId != widget.chart.chartId &&
+        supportsPreview(widget.chart)) {
+      request = fetch();
+    }
+  }
+
+  void retry() {
+    final next = fetch();
+    setState(() {
+      request = next;
+    });
+  }
+
+  Widget message(String text, {bool retryable = false, bool loading = false}) =>
+      Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              if (loading)
+                const CircularProgressIndicator(color: mint)
+              else
+                const Icon(Icons.info_outline, color: quiet, size: 32),
+              const SizedBox(height: 16),
+              Semantics(
+                liveRegion: true,
+                child: Text(text, textAlign: TextAlign.center),
+              ),
+              if (retryable)
+                TextButton.icon(
+                  onPressed: retry,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+            ],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Chart preview', overflow: TextOverflow.ellipsis),
+    ),
+    body: SafeArea(
+      child: !supportsPreview(widget.chart)
+          ? message(
+              'Preview is available for Expert, Master and Re:MASTER charts only.',
+            )
+          : FutureBuilder<PreviewResult>(
+              future: request,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return message('Loading preview...', loading: true);
+                }
+                final result = snapshot.data;
+                if (result is PreviewReady) {
+                  if (result.timeline.notes.isEmpty) {
+                    return message('This chart has no playable notes.');
+                  }
+                  return _Player(
+                    widget.chart,
+                    result,
+                    retry,
+                    key: ObjectKey(result),
+                  );
+                }
+                final kind = result is PreviewFailure
+                    ? result.kind
+                    : PreviewFailureKind.unavailable;
+                return message(switch (kind) {
+                  PreviewFailureKind.invalidChart =>
+                    'This chart format is not supported.',
+                  PreviewFailureKind.absent =>
+                    'No preview is available for this chart yet.',
+                  PreviewFailureKind.timeout =>
+                    'The preview took too long to load.',
+                  PreviewFailureKind.unavailable =>
+                    'Could not load the preview. Check your connection.',
+                }, retryable: true);
+              },
+            ),
+    ),
+  );
+}
+
+class _Player extends StatefulWidget {
+  const _Player(this.chart, this.ready, this.retry, {super.key});
+
+  final CatalogChart chart;
+  final PreviewReady ready;
+  final VoidCallback retry;
+
+  @override
+  State<_Player> createState() => _PlayerState();
+}
+
+class _PlayerState extends State<_Player>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  PreviewTimeline get timeline => widget.ready.timeline;
+  late final start = timeline.startUs - 1500000;
+  late final time = ValueNotifier<int>(start);
+  late final ticker = createTicker(tick);
+  late int anchor;
+  double rate = 1;
+  double approach = 1;
+  bool resumeAfterScrub = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      resumeAfterScrub = false;
+      if (ticker.isActive) pause();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ticker.dispose();
+    time.dispose();
+    super.dispose();
+  }
+
+  // Ticker elapsed is monotonic. Rebase after jumps or rate changes instead
+  // of accumulating rounded frame deltas or counting background time.
+  void tick(Duration elapsed) {
+    time.value = math.min(
+      timeline.endUs,
+      anchor + (elapsed.inMicroseconds * rate).round(),
+    );
+    if (time.value == timeline.endUs) pause();
+  }
+
+  void pause() {
+    ticker.stop();
+    setState(() {});
+  }
+
+  void play() {
+    if (time.value == timeline.endUs) time.value = start;
+    anchor = time.value;
+    ticker.start();
+    setState(() {});
+  }
+
+  void seek(int target) {
+    time.value = target.clamp(start, timeline.endUs);
+    if (ticker.isActive) {
+      pause();
+      if (time.value < timeline.endUs) play();
+    }
+  }
+
+  String stamp(int us) {
+    final seconds = us < 0 ? (-us + 999999) ~/ 1000000 : us ~/ 1000000;
+    return '${us < 0 ? '-' : ''}${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  Widget speed(String name, double value, ValueChanged<double> change) =>
+      PopupMenuButton<double>(
+        tooltip: name,
+        initialValue: value,
+        onSelected: change,
+        itemBuilder: (_) => [
+          for (final v in const [.25, .5, .75, 1.0, 1.25, 1.5, 1.75, 2.0])
+            CheckedPopupMenuItem(
+              value: v,
+              checked: v == value,
+              child: Text('${v}x'),
+            ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(name, style: label.copyWith(color: quiet)),
+                Text(
+                  '$value\u00d7  \u2304',
+                  style: label.copyWith(color: mint, fontSize: 16),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget controls() => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ValueListenableBuilder<int>(
+        valueListenable: time,
+        builder: (_, us, _) => Column(
+          children: [
+            Slider(
+              key: const ValueKey('preview-seek'),
+              min: start.toDouble(),
+              max: timeline.endUs.toDouble(),
+              value: us.toDouble(),
+              activeColor: mint,
+              inactiveColor: line,
+              semanticFormatterCallback: (v) => stamp(v.round()),
+              onChangeStart: (_) {
+                resumeAfterScrub = ticker.isActive;
+                if (resumeAfterScrub) pause();
+              },
+              onChanged: (v) => seek(v.round()),
+              onChangeEnd: (_) {
+                if (resumeAfterScrub && time.value < timeline.endUs) play();
+                resumeAfterScrub = false;
+              },
+            ),
+            Text(
+              '${stamp(us)}  /  ${stamp(timeline.endUs)}',
+              style: const TextStyle(
+                color: quiet,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          IconButton(
+            tooltip: 'Restart',
+            onPressed: () => seek(start),
+            icon: const Icon(Icons.restart_alt),
+          ),
+          IconButton(
+            tooltip: 'Back 5 seconds',
+            onPressed: () => seek(time.value - 5000000),
+            icon: const Icon(Icons.replay_5),
+          ),
+          IconButton.filled(
+            tooltip: ticker.isActive ? 'Pause' : 'Play',
+            style: IconButton.styleFrom(
+              backgroundColor: mint,
+              foregroundColor: Colors.black,
+              minimumSize: const Size.square(60),
+            ),
+            onPressed: ticker.isActive ? pause : play,
+            icon: Icon(
+              ticker.isActive ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 36,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Forward 5 seconds',
+            onPressed: () => seek(time.value + 5000000),
+            icon: const Icon(Icons.forward_5),
+          ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      const Divider(color: line),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        children: [
+          speed(
+            'Playback',
+            rate,
+            (v) => setState(() {
+              rate = v;
+              seek(time.value);
+            }),
+          ),
+          speed('Note speed', approach, (v) => setState(() => approach = v)),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final chart = widget.chart;
+      final split = box.maxWidth >= 660 && box.maxWidth > box.maxHeight;
+      final side = split
+          ? math.min(box.maxWidth * .52, box.maxHeight)
+          : math.min(box.maxWidth - 16, math.max(224.0, box.maxHeight - 355));
+      final board = Semantics(
+        label: 'Silent circular chart animation',
+        image: true,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            key: const ValueKey('preview-board'),
+            size: Size.square(side.clamp(0.0, 620.0)),
+            painter: PreviewBoard(timeline, time, (1100000 / approach).round()),
+          ),
+        ),
+      );
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            chart.title,
+            style: heading,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            children: [
+              Text(
+                '${chart.difficulty.title} ${chart.level}',
+                style: label.copyWith(color: chart.difficulty.ink),
+              ),
+              Text(
+                '${chart.type.title}  /  Silent',
+                style: label.copyWith(color: quiet),
+              ),
+            ],
+          ),
+          if (widget.ready.staleBecause != null)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('Cached preview may be outdated.'),
+                TextButton(onPressed: widget.retry, child: const Text('Retry')),
+              ],
+            ),
+          if (!split) board,
+          controls(),
+        ],
+      );
+      final scroll = SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        child: content,
+      );
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: split ? 1120 : 640),
+          child: split
+              ? Row(
+                  children: [
+                    board,
+                    Expanded(child: scroll),
+                  ],
+                )
+              : scroll,
+        ),
+      );
+    },
+  );
+}
