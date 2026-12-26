@@ -256,7 +256,8 @@ async function openEditor(record) {
       return;
     }
   }
-  $('picker').hidden = $('sheet').disabled = $('visibility').hidden = !!original;
+  $('picker').hidden = $('sheet').disabled = !!original;
+  $('visibility').hidden = !original;
   $('find').value = '';
   if (!original) choices();
   $('sheet').value = original?.sheetId || '';
