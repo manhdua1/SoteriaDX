@@ -5,12 +5,17 @@ import 'package:soteria_dx/engine/preview/simai_compiler.dart';
 
 Future<void> main(List<String> args) async {
   final strict = args.contains('--strict');
-  final paths = args.where((arg) => arg != '--strict').toList();
+  final acceptedMode = args.contains('--accepted-ids');
+  final paths = args
+      .where((arg) => arg != '--strict' && arg != '--accepted-ids')
+      .toList();
   if (paths.length != 1 ||
-      args.length != paths.length + (strict ? 1 : 0) ||
+      args.length != paths.length + (strict ? 1 : 0) + (acceptedMode ? 1 : 0) ||
+      (acceptedMode && (strict || paths.single != '-')) ||
       paths.single.startsWith('--')) {
     stderr.writeln(
-      'Usage: dart tool/preview_validate.dart <local-export.json> [--strict]',
+      'Usage: dart tool/preview_validate.dart <local-export.json> [--strict] '
+      'or --accepted-ids - (read UTF-8 JSON from stdin)',
     );
     exitCode = 64;
     return;
@@ -18,7 +23,10 @@ Future<void> main(List<String> args) async {
 
   final Map<dynamic, dynamic> charts;
   try {
-    final envelope = jsonDecode(await File(paths.single).readAsString());
+    final source = acceptedMode
+        ? await utf8.decoder.bind(stdin).join()
+        : await File(paths.single).readAsString();
+    final envelope = jsonDecode(source);
     if (envelope is! Map ||
         envelope['schemaVersion'] != 1 ||
         envelope['charts'] is! Map ||
@@ -37,6 +45,7 @@ Future<void> main(List<String> args) async {
   }
 
   final errors = <String, int>{};
+  final acceptedIds = <String>[];
   final kinds = {'tap': 0, 'hold': 0, 'touch': 0, 'touchHold': 0, 'slide': 0};
   var compiled = 0;
   var slideBranches = 0;
@@ -45,7 +54,7 @@ Future<void> main(List<String> args) async {
   void reject(String code) =>
       errors.update(code, (count) => count + 1, ifAbsent: () => 1);
 
-  for (final record in charts.values) {
+  for (final MapEntry(key: id, value: record) in charts.entries) {
     if (record case {
       'simai': final String chart,
       'initialBpm': final num bpm,
@@ -54,6 +63,10 @@ Future<void> main(List<String> args) async {
       try {
         final timeline = compileSimai(chart, initialBpm: bpm, offsetMs: offset);
         compiled++;
+        if (acceptedMode) {
+          acceptedIds.add(id as String);
+          continue;
+        }
         for (final note in timeline.notes) {
           final kind = switch (note) {
             PreviewTap(:final isTouch) => isTouch ? 'touch' : 'tap',
@@ -77,8 +90,24 @@ Future<void> main(List<String> args) async {
         reject(error.code.name);
       }
     } else {
+      if (acceptedMode) {
+        stderr.writeln('Invalid preview record.');
+        exitCode = 65;
+        return;
+      }
       reject('invalidRecord');
     }
+  }
+
+  if (acceptedMode) {
+    stdout.writeln(
+      jsonEncode({
+        'records': charts.length,
+        'rejected': charts.length - compiled,
+        'acceptedIds': acceptedIds,
+      }),
+    );
+    return;
   }
 
   stdout.writeln(

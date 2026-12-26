@@ -9,6 +9,7 @@
     "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787",
     "db:migrate:local": "wrangler d1 migrations apply PREVIEW_DB --local",
     "db:seed:local": "node scripts/seed-local.ts",
+    "db:publish:remote": "node scripts/publish-remote.ts",
     "build": "wrangler deploy --dry-run --outdir dist",
     "test": "vitest run"
   },

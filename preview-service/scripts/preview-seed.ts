@@ -1,9 +1,9 @@
-type ChartBindings = [string, string, number, number, string, string];
+export type ChartBindings = [string, string, number, number, string, string];
 
 const maxBatchRows = 50;
 const maxBatchBytes = 512 * 1024;
 const encoder = new TextEncoder();
-const sheetIdPattern = /^dsht_[23456789abcdefghjkmnpqrstvwxyz]{10}$/;
+export const sheetIdPattern = /^dsht_[23456789abcdefghjkmnpqrstvwxyz]{10}$/;
 const timestampPattern = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -20,10 +20,19 @@ function isTimestamp(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString() === value;
 }
 
-export function parseSeed(text: string): ChartBindings[][] {
+export function parseSeed(
+  text: string,
+  verifyChecksum?: (values: ChartBindings, bpmSource: string) => boolean,
+): ChartBindings[][] {
   let snapshot: unknown;
+  const bpmSources = new WeakMap<object, string>();
   try {
-    snapshot = JSON.parse(text);
+    snapshot = verifyChecksum ? JSON.parse(text, function (key, value, context?: { source?: string }) {
+      if (key === 'initialBpm' && typeof value === 'number' && context?.source) {
+        bpmSources.set(this, context.source);
+      }
+      return value;
+    }) : JSON.parse(text);
   } catch {
     throw new Error('Invalid preview export JSON.');
   }
@@ -55,6 +64,9 @@ export function parseSeed(text: string): ChartBindings[][] {
     const values: ChartBindings = [id, simai, initialBpm, offsetMs, checksum, updatedAt];
     const size = encoder.encode(JSON.stringify(values)).byteLength;
     if (size > maxBatchBytes) throw new Error(`Chart #${index + 1} exceeds the seed size limit.`);
+    if (verifyChecksum && !verifyChecksum(values, bpmSources.get(chart) ?? '')) {
+      throw new Error(`Invalid payload checksum at chart #${index + 1}.`);
+    }
     if (batch.length === maxBatchRows || bytes + size > maxBatchBytes) {
       batches.push(batch);
       batch = [];
