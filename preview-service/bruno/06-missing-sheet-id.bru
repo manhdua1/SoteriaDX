@@ -1,0 +1,23 @@
+meta {
+  name: Missing sheet ID - 404
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/previews/{{missingSheetId}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  if (!bru.getVar("missingSheetId")) throw new Error("Run a successful Manifest - 200 first.");
+}
+
+tests {
+  test("Status 404 with preview not found error", () => {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody()?.error === "Preview not found").to.be.true;
+  });
+  test("Do not cache missing previews", () => expect(res.getHeader("cache-control")).to.equal("no-store"));
+}

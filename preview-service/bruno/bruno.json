@@ -1,0 +1,6 @@
+{
+  "version": "1",
+  "name": "SoteriaDX Preview Service",
+  "type": "collection",
+  "ignore": ["node_modules", ".git"]
+}

@@ -1,0 +1,30 @@
+meta {
+  name: Manifest with If-None-Match - 304
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/previews/manifest
+  body: none
+  auth: none
+}
+
+headers {
+  If-None-Match: {{manifestEtag}}
+}
+
+script:pre-request {
+  if (!bru.getVar("manifestEtag")) throw new Error("Run a successful Manifest - 200 first.");
+}
+
+tests {
+  test("Status 304 without a response body", () => {
+    const body = res.getBody();
+    expect(res.getStatus() === 304 && (body == null || body === "")).to.be.true;
+  });
+  test("Same ETag and revalidation policy", () => {
+    expect(res.getHeader("etag") === bru.getVar("manifestEtag")).to.be.true;
+    expect(res.getHeader("cache-control")).to.equal("public, no-cache");
+  });
+}
