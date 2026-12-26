@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/repositories/preview_repository.dart';
 import '../domain/models/catalog.dart';
 import 'preview_board.dart';
+import 'preview_metrics.dart';
 import 'style.dart';
 
 typedef PreviewLoader = Future<PreviewResult> Function(String chartId);
@@ -143,12 +144,14 @@ class _Player extends StatefulWidget {
 class _PlayerState extends State<_Player>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   PreviewTimeline get timeline => widget.ready.timeline;
-  late final start = timeline.startUs - 1500000;
+  late final metrics = PreviewMetrics(timeline);
+  late final start = metrics.startUs;
   late final time = ValueNotifier<int>(start);
   late final ticker = createTicker(tick);
   late int anchor;
   double rate = 1;
-  double approach = 1;
+  double tapSpeed = 6;
+  double touchSpeed = 6;
   bool resumeAfterScrub = false;
 
   @override
@@ -239,6 +242,58 @@ class _PlayerState extends State<_Player>
         ),
       );
 
+  Widget noteSpeed(String name, double value, ValueChanged<double> change) {
+    final id = 'preview-${name.toLowerCase()}-speed';
+    return Row(
+      children: [
+        SizedBox(
+          width: 56,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(name, style: label),
+          ),
+        ),
+        Text(
+          value.toStringAsFixed(2),
+          style: label.copyWith(
+            color: mint,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        IconButton(
+          key: ValueKey('$id-minus'),
+          tooltip: 'Decrease $name speed',
+          onPressed: value > 1 ? () => change(value - .25) : null,
+          icon: const Icon(Icons.remove, size: 18),
+        ),
+        Expanded(
+          child: Semantics(
+            label: '$name note speed',
+            child: Slider(
+              key: ValueKey(id),
+              min: 1,
+              max: 10,
+              divisions: 36,
+              value: value,
+              activeColor: mint,
+              inactiveColor: line,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              semanticFormatterCallback: (v) => v.toStringAsFixed(2),
+              onChanged: change,
+            ),
+          ),
+        ),
+        IconButton(
+          key: ValueKey('$id-plus'),
+          tooltip: 'Increase $name speed',
+          onPressed: value < 10 ? () => change(value + .25) : null,
+          icon: const Icon(Icons.add, size: 18),
+        ),
+      ],
+    );
+  }
+
   Widget controls() => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -324,9 +379,11 @@ class _PlayerState extends State<_Player>
               seek(time.value);
             }),
           ),
-          speed('Note speed', approach, (v) => setState(() => approach = v)),
+          const Text('Note speed', style: label),
         ],
       ),
+      noteSpeed('TAP', tapSpeed, (v) => setState(() => tapSpeed = v)),
+      noteSpeed('TOUCH', touchSpeed, (v) => setState(() => touchSpeed = v)),
     ],
   );
 
@@ -345,7 +402,7 @@ class _PlayerState extends State<_Player>
           child: CustomPaint(
             key: const ValueKey('preview-board'),
             size: Size.square(side.clamp(0.0, 620.0)),
-            painter: PreviewBoard(timeline, time, (1100000 / approach).round()),
+            painter: PreviewBoard(metrics, time, tapSpeed, touchSpeed),
           ),
         ),
       );

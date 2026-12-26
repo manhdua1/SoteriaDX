@@ -4,13 +4,14 @@ import 'dart:ui' show PathMetric;
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/preview/preview_timeline.dart';
+import 'preview_metrics.dart';
 import 'style.dart';
 
-const _gold = Color(0xffffda71);
-const _coral = Color(0xffff805c);
+const _gold = Color(0xffffd529);
+const _coral = Color(0xffff7626);
 const _ice = Color(0xff76d8ff);
-const _rose = Color(0xffff92bc);
-const _ink = Color(0xff101820);
+const _rose = Color(0xffff288b);
+const _ink = Color(0xff1b1a2e);
 const _tau = 2 * math.pi;
 
 Offset _point(PreviewPosition position) {
@@ -96,61 +97,73 @@ List<PathMetric> _tracks(PreviewPathLeg leg) {
 }
 
 class PreviewBoard extends CustomPainter {
-  PreviewBoard(this.timeline, this.time, this.approachUs)
-    : super(repaint: time);
+  PreviewBoard(this.metrics, this.time, this.tapSpeed, this.touchSpeed)
+    : approachUs = previewTravelUs(tapSpeed),
+      touchApproachUs = previewTravelUs(touchSpeed),
+      super(repaint: time);
 
-  final PreviewTimeline timeline;
+  final PreviewMetrics metrics;
+  PreviewTimeline get timeline => metrics.timeline;
   final ValueNotifier<int> time;
+  final double tapSpeed, touchSpeed;
   final int approachUs;
-  final _paths = Expando<List<PathMetric>>();
+  final int touchApproachUs;
+  static final _paths = Expando<List<PathMetric>>();
+  final _labels = <String, TextPainter>{};
 
   @override
   bool shouldRepaint(PreviewBoard old) =>
       timeline != old.timeline ||
       time != old.time ||
-      approachUs != old.approachUs;
+      approachUs != old.approachUs ||
+      touchApproachUs != old.touchApproachUs;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scale = size.shortestSide / 238;
+    final scale = size.shortestSide * .45 / 100;
+    canvas.drawRect(Offset.zero & size, Paint()..color = _ink);
     canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.translate(size.width / 2, size.height / 2);
     canvas.scale(scale);
-    const disc = Rect.fromLTRB(-110, -110, 110, 110);
-    canvas.drawCircle(
-      Offset.zero,
-      110,
-      Paint()
-        ..shader = const RadialGradient(
-          colors: [Color(0xff1b3237), _ink, Color(0xff15242c)],
-        ).createShader(disc),
-    );
-    for (final r in [25.0, 62.0, 100.0]) {
-      canvas.drawCircle(
-        Offset.zero,
-        r,
-        _stroke(r == 100 ? const Color(0xff57737a) : line, .8),
-      );
-    }
+    canvas.drawCircle(Offset.zero, 100, _stroke(Colors.white, .8));
     for (var i = 0; i < 8; i++) {
       final angle = (i + .5) * math.pi / 4;
-      canvas.drawArc(
-        disc,
-        angle - .32,
-        .64,
-        false,
-        _stroke(const Color(0xff344951), 3),
-      );
       canvas.drawCircle(
         Offset.fromDirection(angle, 100),
-        2,
-        Paint()..color = mint,
+        2.2,
+        Paint()..color = Colors.white,
       );
     }
     final now = time.value;
-    final notes = timeline.window(now - 100000, now + approachUs);
+    final notes = timeline.window(
+      now - 100000,
+      now + math.max<int>(approachUs, touchApproachUs) + previewScaleUs,
+    );
     for (final note in notes.whereType<PreviewSlide>()) {
       _slide(canvas, note, now);
+    }
+    PreviewNote? previous;
+    for (final note in notes) {
+      if (note.position.region != PreviewRegion.button) continue;
+      final dt = note.hitUs - now;
+      if (dt < 0 || dt > approachUs + previewScaleUs) continue;
+      if (previous != null && previous.hitUs == note.hitUs) {
+        final from = _point(previous.position).direction;
+        final sweep =
+            (_point(note.position).direction - from + math.pi) % _tau - math.pi;
+        canvas.drawArc(
+          Rect.fromCircle(
+            center: Offset.zero,
+            radius: 100 * previewRadius(dt, approachUs),
+          ),
+          from,
+          sweep,
+          false,
+          _stroke(_gold.withValues(alpha: _scale(dt, approachUs)), .9),
+        );
+      }
+      previous = note;
     }
     for (var i = notes.length - 1; i >= 0; i--) {
       final n = notes[i];
@@ -159,14 +172,68 @@ class PreviewBoard extends CustomPainter {
           (i + 1 < notes.length && notes[i + 1].hitUs == n.hitUs);
       _head(canvas, n, now, pair);
     }
+    final bpm = metrics.bpmAt(now);
+    _hud(
+      canvas,
+      'BPM',
+      bpm?.toStringAsFixed(bpm % 1 == 0 ? 0 : 1) ?? '--',
+      false,
+      false,
+    );
+    _hud(canvas, 'All', '${metrics.allAt(now)}/${metrics.total}', true, false);
+    _hud(
+      canvas,
+      'BREAK',
+      '${metrics.breaksAt(now)}/${metrics.breakTotal}',
+      true,
+      true,
+    );
     canvas.restore();
   }
+
+  void _hud(Canvas canvas, String name, String value, bool right, bool bottom) {
+    final painter = _labels.putIfAbsent(
+      name,
+      () => TextPainter(textDirection: TextDirection.ltr),
+    );
+    if (painter.text?.toPlainText() != '$name\n$value') {
+      painter.textAlign = right ? TextAlign.right : TextAlign.left;
+      painter.text = TextSpan(
+        style: const TextStyle(
+          fontSize: 7,
+          color: Colors.white,
+          fontWeight: FontWeight.w700,
+        ),
+        children: [
+          TextSpan(
+            text: '$name\n',
+            style: TextStyle(color: bottom ? _coral : quiet, fontSize: 6),
+          ),
+          TextSpan(text: value),
+        ],
+      );
+      painter.layout();
+    }
+    painter.paint(
+      canvas,
+      Offset(
+        right ? 106 - painter.width : -106,
+        bottom ? 106 - painter.height : -106,
+      ),
+    );
+  }
+
+  double _scale(int dt, int travel) =>
+      ((travel + previewScaleUs - dt) / previewScaleUs).clamp(0.0, 1.0);
 
   void _head(Canvas c, PreviewNote n, int now, bool pair) {
     final touch = n.position.region != PreviewRegion.button;
     final hold = n is PreviewHold;
     final end = hold ? n.endUs : n.hitUs;
-    if (now > end + 100000) return;
+    final travel = touch ? touchApproachUs : approachUs;
+    final dt = n.hitUs - now;
+    final scale = _scale(dt, travel);
+    if (now > end + 100000 || scale <= 0) return;
     final mods = n.modifiers;
     final color = mods.contains(PreviewModifier.breakNote)
         ? _coral
@@ -178,10 +245,8 @@ class PreviewBoard extends CustomPainter {
         ? _ice
         : _rose;
     final target = _point(n.position);
-    double progress(int t) => (1 - (t - now) / approachUs).clamp(0.0, 1.0);
-    Offset radial(int t) => target * (.24 + .76 * progress(t));
+    Offset radial(int t) => target * previewRadius(t - now, travel);
     final p = touch ? target : radial(n.hitUs);
-    final r = 2 + 5 * progress(n.hitUs);
     if (now > end) {
       final fade = (now - end) / 100000;
       c.drawCircle(
@@ -191,45 +256,71 @@ class PreviewBoard extends CustomPainter {
       );
       return;
     }
+    c.save();
+    c.translate(p.dx, p.dy);
+    c.scale(scale);
+    final ex = mods.contains(PreviewModifier.ex);
     if (hold && !touch) {
-      c.drawLine(p, radial(end), _stroke(color, 10));
-      c.drawLine(p, radial(end), _stroke(_ink, 6));
-    }
-    if (pair) c.drawCircle(p, r + 3, _stroke(_gold, 1));
-    if (mods.contains(PreviewModifier.ex)) {
-      c.drawCircle(p, r + 1.5, _stroke(Colors.white, 1.6));
-    }
-    if (n is PreviewSlide ||
+      c.rotate(p.direction);
+      final tail = -(p - radial(end)).distance;
+      final body = Path()
+        ..addPolygon([
+          const Offset(8, -3),
+          const Offset(3, -8),
+          Offset(tail - 3, -8),
+          Offset(tail - 8, -3),
+          Offset(tail - 8, 3),
+          Offset(tail - 3, 8),
+          const Offset(3, 8),
+          const Offset(8, 3),
+        ], true);
+      _outline(c, body, color, ex);
+    } else if (n is PreviewSlide ||
         mods.contains(PreviewModifier.star) ||
         mods.contains(PreviewModifier.rotatingStar)) {
-      _star(c, p, r * 1.35, color);
+      _star(c, Offset.zero, 11, color);
+      if (ex) c.drawCircle(Offset.zero, 13, _stroke(color, 1));
     } else if (touch) {
+      final gap = 4 + 12 * (dt / travel).clamp(0.0, 1.0);
       for (var i = 0; i < 4; i++) {
-        final dir = Offset.fromDirection(i * math.pi / 2);
-        c.drawLine(
-          p + dir * (15 - r),
-          p + dir * (15 - 1.8 * r),
-          _stroke(color, 3),
-        );
+        final petal = Path()
+          ..moveTo(gap, 0)
+          ..lineTo(gap + 5, -3.5)
+          ..lineTo(gap + 5, 3.5)
+          ..close();
+        c.drawPath(petal, _stroke(Colors.white, ex ? 2 : 1));
+        c.drawPath(petal, Paint()..color = color);
+        c.rotate(math.pi / 2);
       }
-      c.drawCircle(p, 2, Paint()..color = color);
     } else {
-      c.drawCircle(p, r, Paint()..color = _ink);
-      c.drawCircle(p, r, _stroke(color, 2.6));
+      _outline(
+        c,
+        Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: 8)),
+        color,
+        ex,
+      );
     }
+    c.drawCircle(Offset.zero, 1.6, Paint()..color = Colors.white);
+    c.restore();
     if (hold && (touch || now >= n.hitUs)) {
       final remaining = ((end - now) / math.max(1, end - n.hitUs)).clamp(
         0.0,
         1.0,
       );
       c.drawArc(
-        Rect.fromCircle(center: p, radius: 12),
+        Rect.fromCircle(center: p, radius: 13 * scale),
         -math.pi / 2,
         _tau * remaining,
         false,
         _stroke(color, 2.4),
       );
     }
+  }
+
+  void _outline(Canvas c, Path path, Color color, bool ex) {
+    c.drawPath(path, _stroke(Colors.white, 6));
+    c.drawPath(path, _stroke(color, 4));
+    if (ex) c.drawPath(path, _stroke(Colors.white, 1.25));
   }
 
   void _slide(Canvas c, PreviewSlide slide, int now) {
@@ -286,7 +377,7 @@ class PreviewBoard extends CustomPainter {
                 radius * (i.isEven ? 1 : .48),
               ),
       ], true);
-    c.drawPath(path, _stroke(_ink, 3));
+    c.drawPath(path, _stroke(Colors.white, 2));
     c.drawPath(path, Paint()..color = color);
   }
 }
