@@ -1,8 +1,9 @@
 import { fileURLToPath, URL } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  test: { exclude: [...configDefaults.exclude, 'admin/**'] },
   plugins: [cloudflareTest(async () => ({
     wrangler: { configPath: './wrangler.jsonc' },
     miniflare: {

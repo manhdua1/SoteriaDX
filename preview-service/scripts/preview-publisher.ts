@@ -67,7 +67,7 @@ export function wranglerResults(response: unknown): unknown[] {
   return response[0].results;
 }
 
-export function acknowledgeWranglerImport(stdout: string, count: number): void {
+export function acknowledgeWranglerImport(stdout: string, count: number): unknown {
   // Wrangler 4.177's import spinner writes progress to stdout even with --json.
   const spinnerLine = /^(?:\u251c (?:Checking if file needs uploading|\u{1f300} Uploading .+)|\u2502(?: \u{1f300} Uploading complete\.)?)$/u;
   const lines = stdout.trimStart().split(/\r?\n/);
@@ -83,6 +83,7 @@ export function acknowledgeWranglerImport(stdout: string, count: number): void {
       || !isRecord(completion) || typeof completion.finalBookmark !== 'string' || !completion.finalBookmark) {
     throw unexpected();
   }
+  return summary['Rows written'];
 }
 
 export async function readRemoteRows(select: (sql: string) => Promise<unknown>): Promise<RemoteRows> {
