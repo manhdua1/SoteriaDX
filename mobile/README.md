@@ -44,10 +44,19 @@ or simulator.
 Open a chart's details and tap **Chart preview** on an Expert, Master, or
 Re:MASTER chart. The app requests the preview only when opened. The viewer is
 silent: it does not play or sync to the song. **Playback** changes timeline
-speed; **Note speed** changes how early notes appear. Leaving the app pauses
-playback. A previously cached preview can be shown with a stale warning if
-the service is temporarily unreachable; uncached charts need the service.
-Not all charts have a preview, and unsupported Simai cannot be played.
+speed. **TAP** and **TOUCH** note speeds independently control how early their
+notes appear, from 1.00 to 10.00 in 0.25 steps (both default to 6.00). At TAP
+speeds 6.00, 7.50, and 10.00, radial travel takes about 350, 289, and 224 ms of
+chart time, respectively, after a separate 90 ms scale-in. These timings are a
+community approximation based on [MajdataPlay's `GamePlayManager.cs` (`dev`)](https://github.com/TeamMajdata/MajdataPlay/blob/dev/Assets/Scripts/Scenes/Game/GamePlayManager.cs#L880-L892),
+not an official arcade calibration. The density strip shows where notes are
+concentrated; scrub below it or use the 0.1- and 5-second jumps. The board HUD
+updates BPM, total hit events, and BREAK hit events at the current position.
+
+Leaving the app pauses playback. A previously cached preview can be shown
+with a stale warning if the service is temporarily unreachable; uncached
+charts need the service. Not all charts have a preview, and unsupported Simai
+cannot be played.
 
 ### Local Worker over Android USB (Debug Only)
 
@@ -96,7 +105,8 @@ From `mobile/`, run `flutter test --concurrency=1` for offline tests and
 Explorer flows and fake arcade API, location, favorites, tiles, and directions
 for Arcade Map flows, including compact phone layouts. Preview widget tests
 exercise the route from chart details, loading and retry, playback controls,
-background pause, and compact portrait and landscape layouts.
+background pause, independent note speeds, seek-driven HUD and density, and
+compact portrait and landscape layouts.
 
 With a seeded local Worker running, set `PREVIEW_SMOKE_CHART_ID` in the test
 process environment to a playable sheet ID from the manifest before running

@@ -8,8 +8,24 @@ import 'package:soteria_dx/engine/preview/simai_compiler.dart';
 import 'package:soteria_dx/ui/chart_details.dart';
 import 'package:soteria_dx/ui/chart_preview.dart';
 import 'package:soteria_dx/ui/preview_board.dart';
+import 'package:soteria_dx/ui/preview_metrics.dart';
 
 void main() {
+  test('community speed anchors separate radial travel from scale-in', () {
+    for (final (speed, radialMs) in [(6.0, 350), (7.5, 289), (10.0, 224)]) {
+      final travel = previewTravelUs(speed);
+      expect(travel / 1000, closeTo(radialMs, 1));
+      expect(
+        previewRadius(travel + previewScaleUs, travel),
+        closeTo(.255, .001),
+      );
+      expect(previewRadius(travel, travel), closeTo(.255, .001));
+      expect(previewRadius(travel ~/ 2, travel), closeTo(.628, .001));
+      expect(previewRadius(0, travel), 1);
+    }
+    expect(previewScaleUs, 90000);
+  });
+
   testWidgets('details opens preview on demand and retries failures', (
     tester,
   ) async {
@@ -85,28 +101,43 @@ void main() {
       await tester.tap(find.text('Chart preview'));
       await tester.pumpAndSettle();
 
-      expect(_board(tester).time.value, -1500000);
-      expect(_board(tester).approachUs, 1100000);
+      final start = _board(tester).time.value;
+      expect(start, lessThanOrEqualTo(-1500000));
+      expect(-start, greaterThanOrEqualTo(previewTravelUs(1) + previewScaleUs));
+      expect(_board(tester).approachUs, previewTravelUs(6));
+      expect(_board(tester).touchApproachUs, previewTravelUs(6));
+      expect(find.text('6.00'), findsNWidgets(2));
       final boardSize = tester.getSize(_boardFinder);
       expect(boardSize.width, boardSize.height);
       await _selectSpeed(tester, 'Playback', '2.0x');
-      expect(_board(tester).approachUs, 1100000);
-      await _selectSpeed(tester, 'Note speed', '0.5x');
-      expect(_board(tester).approachUs, 2200000);
-      expect(_board(tester).time.value, -1500000);
+      expect(_board(tester).approachUs, previewTravelUs(6));
+      expect(_board(tester).touchApproachUs, previewTravelUs(6));
+      await _tapControl(tester, 'Increase TAP speed');
+      expect(_board(tester).approachUs, previewTravelUs(6.25));
+      expect(_board(tester).touchApproachUs, previewTravelUs(6));
+      await _tapControl(tester, 'Decrease TOUCH speed');
+      expect(_board(tester).approachUs, previewTravelUs(6.25));
+      expect(_board(tester).touchApproachUs, previewTravelUs(5.75));
+      expect(find.text('6.25'), findsOneWidget);
+      expect(find.text('5.75'), findsOneWidget);
+      expect(_board(tester).time.value, start);
 
       await _tapControl(tester, 'Play');
       await tester.pump(const Duration(seconds: 1));
-      expect(_board(tester).time.value, 500000);
+      expect(_board(tester).time.value, start + 2000000);
       await _tapControl(tester, 'Pause');
       await tester.pump(const Duration(seconds: 1));
-      expect(_board(tester).time.value, 500000);
+      expect(_board(tester).time.value, start + 2000000);
+      await _tapControl(tester, 'Forward 0.1 seconds');
+      expect(_board(tester).time.value, start + 2100000);
+      await _tapControl(tester, 'Back 0.1 seconds');
+      expect(_board(tester).time.value, start + 2000000);
       await _tapControl(tester, 'Forward 5 seconds');
-      expect(_board(tester).time.value, 5500000);
+      expect(_board(tester).time.value, start + 7000000);
       await _tapControl(tester, 'Back 5 seconds');
-      expect(_board(tester).time.value, 500000);
+      expect(_board(tester).time.value, start + 2000000);
       await _tapControl(tester, 'Restart');
-      expect(_board(tester).time.value, -1500000);
+      expect(_board(tester).time.value, start);
 
       final slider = find.byKey(const ValueKey('preview-seek'));
       await tester.ensureVisible(slider);
@@ -128,6 +159,75 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('seeking updates HUD inputs and the density cursor', (
+    tester,
+  ) async {
+    final ready = PreviewReady(
+      compileSimai(
+        '(120){4}1/5b,C1/2h[4:2],3-7[4:2],(180)4b/8/C1,6,,,E',
+        initialBpm: 120,
+        offsetMs: 0,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ChartPreview(_chart, loader: (_) async => ready)),
+    );
+    await tester.pumpAndSettle();
+
+    final board = _board(tester);
+    final metrics = board.metrics;
+    final density = find.byKey(const ValueKey('preview-density'));
+    final seek = find.byKey(const ValueKey('preview-seek'));
+    await tester.ensureVisible(seek);
+    await tester.pump();
+    final plot = tester.getRect(density);
+    final cursor = find.descendant(
+      of: find.ancestor(of: density, matching: find.byType(Stack)).first,
+      matching: find.byType(Align),
+    );
+    double cursorX() => tester
+        .getCenter(
+          find.descendant(of: cursor, matching: find.byType(ColoredBox)),
+        )
+        .dx;
+
+    expect(metrics.bpmAt(board.time.value), 120);
+    expect(metrics.allAt(board.time.value), 0);
+    expect(metrics.breaksAt(board.time.value), 0);
+    expect(metrics.total, 10);
+    expect(metrics.breakTotal, 2);
+    expect(cursorX(), closeTo(plot.left, 1));
+    final totals = [
+      for (final kind in DensityKind.values)
+        metrics.bins.fold(0, (sum, bin) => sum + bin[kind.index]),
+    ];
+    expect(totals, [4, 1, 2, 1, 2]);
+
+    Future<void> seekTo(int us) async {
+      final x =
+          plot.left +
+          plot.width *
+              (us - metrics.startUs) /
+              (ready.timeline.endUs - metrics.startUs);
+      await tester.tapAt(Offset(x, tester.getCenter(seek).dy));
+      await tester.pump();
+      expect(board.time.value, closeTo(us, 1000));
+      expect(cursorX(), closeTo(x, 1));
+    }
+
+    await seekTo(1650000);
+    expect(find.text('0:01  /  0:02'), findsOneWidget);
+    expect(metrics.bpmAt(board.time.value), 180);
+    expect(metrics.allAt(board.time.value), 8);
+    expect(metrics.breaksAt(board.time.value), 2);
+    await seekTo(750000);
+    expect(find.text('0:00  /  0:02'), findsOneWidget);
+    expect(metrics.bpmAt(board.time.value), 120);
+    expect(metrics.allAt(board.time.value), 4);
+    expect(metrics.breaksAt(board.time.value), 1);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 final _chart = CatalogChart(
