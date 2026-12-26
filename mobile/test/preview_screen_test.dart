@@ -11,19 +11,107 @@ import 'package:soteria_dx/ui/preview_board.dart';
 import 'package:soteria_dx/ui/preview_metrics.dart';
 
 void main() {
-  test('community speed anchors separate radial travel from scale-in', () {
-    for (final (speed, radialMs) in [(6.0, 350), (7.5, 289), (10.0, 224)]) {
-      final travel = previewTravelUs(speed);
-      expect(travel / 1000, closeTo(radialMs, 1));
-      expect(
-        previewRadius(travel + previewScaleUs, travel),
-        closeTo(.255, .001),
+  test('TAP and TOUCH paint separate growth and travel phases', () {
+    for (final touch in [false, true]) {
+      final timeline = compileSimai(
+        '(120){4}${touch ? 'B1' : '1'},E',
+        initialBpm: 120,
+        offsetMs: 0,
       );
-      expect(previewRadius(travel, travel), closeTo(.255, .001));
-      expect(previewRadius(travel ~/ 2, travel), closeTo(.628, .001));
-      expect(previewRadius(0, travel), 1);
+      final metrics = PreviewMetrics(timeline);
+      final hit = timeline.notes.single.hitUs;
+      final time = ValueNotifier(hit);
+      addTearDown(time.dispose);
+      for (final (speed, travel, growth) in [
+        (6.0, 349904, 369341),
+        (7.5, 288947, 304997),
+        (10.0, 224095, 236543),
+      ]) {
+        final board = PreviewBoard(
+          metrics,
+          time,
+          touch ? 1 : speed,
+          touch ? speed : 1,
+        );
+        expect(touch ? board.touchApproachUs : board.approachUs, travel);
+        expect(touch ? board.touchScaleUs : board.scaleUs, growth);
+
+        TestRecordingCanvas paintAt(int untilHit) {
+          time.value = hit - untilHit;
+          return _paint(board);
+        }
+
+        expect(_calls(paintAt(travel + growth), #scale), hasLength(1));
+        for (final (untilHit, scale, radial, gap) in [
+          (travel + growth ~/ 2, .5, 25.52, 16.0),
+          (travel, 1.0, 25.52, 16.0),
+          (travel ~/ 2, 1.0, 62.76, 10.0),
+          (0, 1.0, 100.0, 4.0),
+        ]) {
+          final canvas = paintAt(untilHit);
+          final noteScale = _calls(canvas, #scale).skip(1).single.first;
+          expect(noteScale, closeTo(scale, .00001));
+          final translation = _calls(canvas, #translate).skip(1).single;
+          final center = Offset(
+            translation[0] as double,
+            translation[1] as double,
+          );
+          expect(center.distance, closeTo(touch ? 49 : radial, .01));
+          if (touch) {
+            final petal = _calls(canvas, #drawPath).first.first as Path;
+            expect(petal.getBounds().left, closeTo(gap, .0001));
+          }
+        }
+      }
     }
-    expect(previewScaleUs, 90000);
+  });
+
+  test('slide cursor and trimmed rail follow unequal leg lengths', () {
+    final timeline = compileSimai(
+      '(120){4}1-2-6[4:4],E',
+      initialBpm: 120,
+      offsetMs: 0,
+    );
+    final slide = timeline.notes.single as PreviewSlide;
+    final section = slide.branches.single.sections.single;
+    final [first, last] = section.legs;
+    Offset point(PreviewPosition position) {
+      final (x: x, y: y) = position.point;
+      return Offset(x, y) * 100;
+    }
+
+    final a = point(first.from), b = point(first.to), c = point(last.to);
+    final short = (b - a).distance, long = (c - b).distance;
+    expect(short, lessThan(long));
+    final time = ValueNotifier(0);
+    addTearDown(time.dispose);
+    final board = PreviewBoard(PreviewMetrics(timeline), time, 6, 6);
+
+    for (final progress in [.25, .5]) {
+        time.value =
+          section.travelFromUs +
+          ((section.endUs - section.travelFromUs) * progress).round();
+      final distance = (short + long) * progress;
+      final expected = distance < short
+          ? Offset.lerp(a, b, distance / short)!
+          : Offset.lerp(b, c, (distance - short) / long)!;
+      final paths = _calls(_paint(board), #drawPath).toList();
+      final fill = paths.singleWhere(
+        (args) => (args[1] as Paint).style == PaintingStyle.fill,
+      );
+      final star = fill.first as Path;
+      final tip = star.computeMetrics().single.getTangentForOffset(0)!.position;
+      expect((tip - const Offset(0, -9) - expected).distance, lessThan(.01));
+
+      final rails = paths.where((args) {
+        final paint = args[1] as Paint;
+        return paint.strokeWidth == 5 && paint.color.a < 1;
+      });
+      expect(rails, hasLength(distance < short ? 2 : 1));
+      final rail = rails.last.first as Path;
+      final railStart = rail.computeMetrics().single.getTangentForOffset(0)!;
+      expect((railStart.position - expected).distance, lessThan(.01));
+    }
   });
 
   testWidgets('details opens preview on demand and retries failures', (
@@ -102,8 +190,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final start = _board(tester).time.value;
-      expect(start, lessThanOrEqualTo(-1500000));
-      expect(-start, greaterThanOrEqualTo(previewTravelUs(1) + previewScaleUs));
+      expect(start, -3109713);
       expect(_board(tester).approachUs, previewTravelUs(6));
       expect(_board(tester).touchApproachUs, previewTravelUs(6));
       expect(find.text('6.00'), findsNWidgets(2));
@@ -159,6 +246,91 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('appearance and speed extremes keep seek coordinates fixed', (
+    tester,
+  ) async {
+    final ready = PreviewReady(
+      compileSimai('(120){1}1/B1,,,2,E', initialBpm: 120, offsetMs: -250),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: ChartPreview(_chart, loader: (_) async => ready)),
+    );
+    await tester.pumpAndSettle();
+
+    const preRoll = 3109713;
+    final start = _board(tester).time.value;
+    expect(start, ready.timeline.notes.first.hitUs - preRoll);
+    final seek = find.byKey(const ValueKey('preview-seek'));
+    final plot = find.byKey(const ValueKey('preview-density'));
+    final initialSeek = tester.widget<Slider>(seek);
+    final initialBins = _board(tester).metrics.bins;
+    expect(initialSeek.min, start);
+    expect(initialSeek.max, ready.timeline.endUs);
+
+    Future<int> seekAt(double fraction) async {
+      await tester.ensureVisible(seek);
+      await tester.pump();
+      final track = tester.getRect(plot);
+      await tester.tapAt(
+        Offset(track.left + track.width * fraction, tester.getCenter(seek).dy),
+      );
+      await tester.pump();
+      return _board(tester).time.value;
+    }
+
+    Future<void> tune(String id, {required bool max}) async {
+      final slider = find.byKey(ValueKey('preview-$id'));
+      await tester.ensureVisible(slider);
+      await tester.pump();
+      final rect = tester.getRect(slider);
+      await tester.tapAt(
+        Offset(max ? rect.right - 9 : rect.left + 9, rect.center.dy),
+      );
+      await tester.pump();
+    }
+
+    final scrubbed = await seekAt(.4);
+    expect(scrubbed, inExclusiveRange(start, ready.timeline.endUs));
+    await tune('tap-speed', max: false);
+    await tune('touch-speed', max: true);
+    await tune('appearance-lead', max: false);
+    var board = _board(tester);
+    expect((board.tapSpeed, board.touchSpeed, board.appearance), (1, 10, .25));
+    expect((board.approachUs, board.touchApproachUs), (1203765, 224095));
+    expect(
+      (board.scaleUs, board.touchScaleUs, board.lookAheadUs),
+      (317658, 59136, 1521423),
+    );
+    expect(board.time.value, scrubbed);
+
+    await tune('tap-speed', max: true);
+    await tune('touch-speed', max: false);
+    await tune('appearance-lead', max: true);
+    board = _board(tester);
+    expect((board.tapSpeed, board.touchSpeed, board.appearance), (10, 1, 1.5));
+    expect((board.approachUs, board.touchApproachUs), (224095, 1203765));
+    expect(
+      (board.scaleUs, board.touchScaleUs, board.lookAheadUs),
+      (354815, 1905948, preRoll),
+    );
+    expect(board.time.value, scrubbed);
+    expect(board.metrics.bins, initialBins);
+    final changedSeek = tester.widget<Slider>(seek);
+    expect(
+      (changedSeek.min, changedSeek.max),
+      (initialSeek.min, initialSeek.max),
+    );
+    expect(await seekAt(.4), scrubbed);
+    await _tapControl(tester, 'Forward 5 seconds');
+    await _tapControl(tester, 'Forward 5 seconds');
+    expect(board.time.value, ready.timeline.endUs);
+    await _tapControl(tester, 'Restart');
+    expect(board.time.value, start);
+    await _tapControl(tester, 'Back 0.1 seconds');
+    expect(board.time.value, start);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('seeking updates HUD inputs and the density cursor', (
     tester,
@@ -229,6 +401,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 }
+
+TestRecordingCanvas _paint(PreviewBoard board) {
+  final canvas = TestRecordingCanvas();
+  board.paint(canvas, const Size.square(200));
+  return canvas;
+}
+
+Iterable<List<Object?>> _calls(TestRecordingCanvas canvas, Symbol method) =>
+  canvas.invocations
+    .map((call) => call.invocation)
+    .where((call) => call.memberName == method)
+    .map((call) => call.positionalArguments);
 
 final _chart = CatalogChart(
   chartId: 'test',
