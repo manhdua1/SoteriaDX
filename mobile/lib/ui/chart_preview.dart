@@ -152,6 +152,7 @@ class _PlayerState extends State<_Player>
   double rate = 1;
   double tapSpeed = 6;
   double touchSpeed = 6;
+  double appearance = 1;
   bool resumeAfterScrub = false;
 
   @override
@@ -224,26 +225,33 @@ class _PlayerState extends State<_Player>
               child: Text('${v}x'),
             ),
         ],
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
+        child: SizedBox(
+          height: 48,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Column(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(name, style: label.copyWith(color: quiet)),
-                Text(
-                  '$value\u00d7  \u2304',
-                  style: label.copyWith(color: mint, fontSize: 16),
-                ),
+                Text('$value\u00d7', style: label.copyWith(color: mint)),
+                const Icon(Icons.expand_more, color: mint, size: 16),
               ],
             ),
           ),
         ),
       );
 
-  Widget noteSpeed(String name, double value, ValueChanged<double> change) {
-    final id = 'preview-${name.toLowerCase()}-speed';
+  Widget tuning({
+    required String id,
+    required String labelText,
+    required String action,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> change,
+    String suffix = '',
+  }) {
+    const step = .25;
+    String format(double v) => '${v.toStringAsFixed(2)}$suffix';
     return Row(
       children: [
         SizedBox(
@@ -251,48 +259,68 @@ class _PlayerState extends State<_Player>
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(name, style: label),
+            child: Text(labelText, style: label),
           ),
         ),
-        Text(
-          value.toStringAsFixed(2),
-          style: label.copyWith(
-            color: mint,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        SizedBox(
+          width: 50,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              format(value),
+              style: label.copyWith(
+                color: mint,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
           ),
         ),
         IconButton(
           key: ValueKey('$id-minus'),
-          tooltip: 'Decrease $name speed',
-          onPressed: value > 1 ? () => change(value - .25) : null,
+          tooltip: 'Decrease $action',
+          onPressed: value > min ? () => change(value - step) : null,
           icon: const Icon(Icons.remove, size: 18),
         ),
         Expanded(
           child: Semantics(
-            label: '$name note speed',
+            label: suffix.isEmpty
+                ? '$labelText note speed'
+                : 'Appearance duration multiplier',
             child: Slider(
               key: ValueKey(id),
-              min: 1,
-              max: 10,
-              divisions: 36,
+              min: min,
+              max: max,
+              divisions: ((max - min) / step).round(),
               value: value,
               activeColor: mint,
               inactiveColor: line,
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              semanticFormatterCallback: (v) => v.toStringAsFixed(2),
+              semanticFormatterCallback: format,
               onChanged: change,
             ),
           ),
         ),
         IconButton(
           key: ValueKey('$id-plus'),
-          tooltip: 'Increase $name speed',
-          onPressed: value < 10 ? () => change(value + .25) : null,
+          tooltip: 'Increase $action',
+          onPressed: value < max ? () => change(value + step) : null,
           icon: const Icon(Icons.add, size: 18),
         ),
       ],
     );
   }
+
+  Widget noteSpeed(String name, double value, ValueChanged<double> change) =>
+      tuning(
+        id: 'preview-${name.toLowerCase()}-speed',
+        labelText: name,
+        action: '$name speed',
+        value: value,
+        min: 1,
+        max: 10,
+        change: change,
+      );
 
   Widget controls() => Column(
     mainAxisSize: MainAxisSize.min,
@@ -367,21 +395,37 @@ class _PlayerState extends State<_Player>
                 ],
               ),
             ),
-            Text(
-              '${stamp(us)}  /  ${stamp(timeline.endUs)}',
-              style: const TextStyle(
-                color: quiet,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 16),
+                    child: Text(
+                      '${stamp(us)}  /  ${stamp(timeline.endUs)}',
+                      style: const TextStyle(
+                        color: quiet,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                const Text('Playback', style: label),
+                speed(
+                  'Playback',
+                  rate,
+                  (v) => setState(() {
+                    rate = v;
+                    seek(time.value);
+                  }),
+                ),
+              ],
             ),
           ],
         ),
       ),
-      const SizedBox(height: 4),
       Wrap(
         alignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: MediaQuery.sizeOf(context).width >= 760 ? 2 : 0,
         children: [
           IconButton(
             tooltip: 'Restart',
@@ -403,12 +447,12 @@ class _PlayerState extends State<_Player>
             style: IconButton.styleFrom(
               backgroundColor: mint,
               foregroundColor: Colors.black,
-              minimumSize: const Size.square(52),
+              minimumSize: const Size.square(48),
             ),
             onPressed: ticker.isActive ? pause : play,
             icon: Icon(
               ticker.isActive ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: 36,
+              size: 30,
             ),
           ),
           IconButton(
@@ -423,25 +467,19 @@ class _PlayerState extends State<_Player>
           ),
         ],
       ),
-      const Divider(color: line),
-      Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 32,
-        children: [
-          speed(
-            'Playback',
-            rate,
-            (v) => setState(() {
-              rate = v;
-              seek(time.value);
-            }),
-          ),
-          const Text('Note speed', style: label),
-        ],
-      ),
+      const Divider(color: line, height: 9),
       noteSpeed('TAP', tapSpeed, (v) => setState(() => tapSpeed = v)),
       noteSpeed('TOUCH', touchSpeed, (v) => setState(() => touchSpeed = v)),
+      tuning(
+        id: 'preview-appearance-lead',
+        labelText: 'Appear',
+        action: 'appearance lead',
+        value: appearance,
+        min: previewMinAppearance,
+        max: previewMaxAppearance,
+        change: (v) => setState(() => appearance = v),
+        suffix: '\u00d7',
+      ),
     ],
   );
 
@@ -450,9 +488,8 @@ class _PlayerState extends State<_Player>
     builder: (context, box) {
       final chart = widget.chart;
       final split = box.maxWidth >= 600 && box.maxWidth > box.maxHeight;
-      final side = split
-          ? math.min(box.maxWidth - 320, box.maxHeight)
-          : box.maxWidth;
+      final width = math.min(box.maxWidth, split ? 1120.0 : 640.0);
+      final side = split ? math.min(width - 312, box.maxHeight) : width;
       final board = Semantics(
         label: 'Silent circular chart animation',
         image: true,
@@ -460,7 +497,13 @@ class _PlayerState extends State<_Player>
           child: CustomPaint(
             key: const ValueKey('preview-board'),
             size: Size.square(side.clamp(0.0, 640.0)),
-            painter: PreviewBoard(metrics, time, tapSpeed, touchSpeed),
+            painter: PreviewBoard(
+              metrics,
+              time,
+              tapSpeed,
+              touchSpeed,
+              appearance: appearance,
+            ),
           ),
         ),
       );
@@ -497,7 +540,7 @@ class _PlayerState extends State<_Player>
                 TextButton(onPressed: widget.retry, child: const Text('Retry')),
               ],
             ),
-          if (!split) board,
+          if (!split) ...[const SizedBox(height: 8), board],
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: controls(),

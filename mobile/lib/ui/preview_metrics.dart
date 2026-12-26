@@ -7,8 +7,21 @@ int previewTravelUs(double speed) =>
     (1000000 * (71.4184491 / 30) * math.pow(speed + .9975, -.985558604))
         .round();
 
+// Kept for the legacy timing regression test; not used by playback.
 const previewScaleUs = 90000;
 const previewOrigin = 1.225 / 4.8;
+const previewMinAppearance = .25;
+const previewMaxAppearance = 1.5;
+
+int previewGrowthUs(int travelUs, [double appearance = 1]) =>
+    (travelUs * appearance / (.265 * (4.8 - 1.225))).round();
+
+double previewGrowth(int untilHitUs, int travelUs, int growthUs) =>
+    ((travelUs + growthUs - untilHitUs) / growthUs).clamp(0.0, 1.0);
+
+final previewPreRollUs =
+    previewTravelUs(1) +
+    previewGrowthUs(previewTravelUs(1), previewMaxAppearance);
 
 double previewRadius(int untilHitUs, int travelUs) =>
     1 - (1 - previewOrigin) * (untilHitUs / travelUs).clamp(0.0, 1.0);
@@ -41,7 +54,10 @@ class PreviewMetrics {
       bin[(isBreak ? DensityKind.breakNote : kind).index]++;
     }
 
+    int? lastHit;
     for (final note in timeline.notes) {
+      if (lastHit == note.hitUs) paired.add(note.hitUs);
+      lastHit = note.hitUs;
       final kind = note.position.region != PreviewRegion.button
           ? DensityKind.touch
           : note is PreviewHold
@@ -65,10 +81,9 @@ class PreviewMetrics {
   }
 
   final PreviewTimeline timeline;
+  final paired = <int>{};
   // Keep seek coordinates stable across speed changes, including at speed 1.
-  late final int startUs =
-      timeline.startUs -
-      math.max<int>(1500000, previewTravelUs(1) + previewScaleUs);
+  late final int startUs = timeline.startUs - previewPreRollUs;
   final _changes = <int>[];
   final _all = <int>[];
   final _breaks = <int>[];
