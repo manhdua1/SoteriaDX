@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chart Preview · SoteriaDX</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></symbol>
+    <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="disc" viewBox="0 0 40 40">
+      <path fill="currentColor" d="M0 0h40v40H0z"/>
+      <path fill="#101517" opacity=".75" d="M0 27 27 0h13v13L13 40H0z"/>
+      <circle cx="20" cy="20" r="14" fill="#151a20" stroke="currentColor"/>
+      <path d="M9 20a11 11 0 0 1 11-11m11 11a11 11 0 0 1-11 11" stroke="currentColor" fill="none"/>
+      <circle cx="20" cy="20" r="6" fill="currentColor"/><circle cx="20" cy="20" r="2" fill="#151a20"/>
+    </symbol>
+  </svg>
+  <header><div class="wrap row">
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M3 13 14 2h19l-7 7H17l-4 4h12l8 8-13 13H2l7-7h8l6-6H11z"/></svg>Soteria<span>DX</span></div>
+    <span class="section">Chart Preview</span>
+    <button id="environment" title="Cách đổi môi trường"><span id="mode">Đang kết nối</span><code id="port"></code> ⓘ</button>
+  </div></header>
+  <main class="wrap">
+    <div class="row heading">
+      <h1>Thư viện chart</h1>
+      <button id="reload" aria-label="Tải lại" title="Tải lại"><svg><use href="#refresh"/></svg></button>
+      <button class="primary" id="add" disabled><svg><use href="#plus"/></svg>Thêm chart</button>
+    </div>
+    <div id="production" class="warning" hidden></div>
+    <div class="row strip" role="group" aria-label="Trạng thái">
+      <button data-status="all" aria-pressed="true">Tất cả <b>—</b></button>
+      <button data-status="active" aria-pressed="false">Đang hiện <b>—</b></button>
+      <button data-status="hidden" aria-pressed="false">Đã ẩn <b>—</b></button>
+      <small id="source"></small>
+    </div>
+    <div class="filters">
+      <label class="search"><svg><use href="#glass"/></svg><input type="search" id="query" aria-label="Tìm chart" placeholder="Tên bài, nghệ sĩ hoặc Sheet ID"><kbd>/</kbd></label>
+      <select id="type" aria-label="Loại chart"><option value="">Tất cả loại</option><option value="dx">DX</option><option value="std">STD</option></select>
+      <select id="difficulty" aria-label="Độ khó"><option value="">Mọi độ khó</option></select>
+      <button id="clear">Đặt lại</button>
+    </div>
+    <div role="status" id="notice"></div>
+    <div role="alert" id="problem"></div>
+    <div class="library">
+      <table aria-label="Thư viện chart">
+        <thead><tr><th>Bài hát / Nghệ sĩ</th><th>Sheet ID</th><th>Loại</th><th>Độ khó</th><th>BPM</th><th>Offset (ms)</th><th>Trạng thái</th><th aria-label="Mở"></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" hidden></p>
+      <nav class="row" aria-label="Phân trang">
+        <span id="range" aria-live="polite"></span>
+        <button id="prev" aria-label="Trang trước" disabled><svg><use href="#next"/></svg></button>
+        <select id="page" aria-label="Trang" disabled></select>
+        <button id="forward" aria-label="Trang sau" disabled><svg><use href="#next"/></svg></button>
+      </nav>
+    </div>
+  </main>
+  <dialog id="help" aria-labelledby="helpTitle">
+    <form method="dialog"><div class="row"><h2 id="helpTitle">Đổi môi trường</h2><button aria-label="Đóng"><svg><use href="#close"/></svg></button></div></form>
+    <p id="current"></p>
+    <p>Trong <code>preview-service/</code>, chạy lệnh tương ứng rồi mở <code>http://127.0.0.1</code> với cổng riêng trong tab mới.</p>
+    <dl>
+      <dt>Local :8789 · D1 trên máy</dt><dd>npm run admin</dd>
+      <dt>Test :8791 · Xóa dữ liệu khi khởi động lại</dt><dd>npm run admin -- --test</dd>
+      <dt>Production :8790 · Dữ liệu thật</dt><dd>npm run admin -- --production</dd>
+    </dl>
+    <small>Nếu có PREVIEW_ADMIN_PORT, dùng cổng đã đặt. Không chuyển tiếp cổng hoặc chạy publisher cùng lúc.</small>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <div class="row"><h2 id="editorTitle"></h2><button id="dismiss" aria-label="Đóng"><svg><use href="#close"/></svg></button></div>
+    <small id="destination"></small>
+    <p id="feedback" role="alert"></p>
+    <button id="retry" hidden>Tải lại từ máy chủ</button>
+    <form id="edit" hidden autocomplete="off">
+      <section id="picker">
+        <label for="find">Tìm sheet chưa gán</label>
+        <input id="find" type="search" placeholder="Tên bài, nghệ sĩ hoặc Sheet ID">
+        <small id="matches" role="status"></small>
+        <div id="choices"></div>
+        <label for="sheet">Sheet ID</label>
+        <input id="sheet" required pattern="dsht_[23456789abcdefghjkmnpqrstvwxyz]{10}" placeholder="dsht_…" spellcheck="false">
+      </section>
+      <div id="identity"></div>
+      <div class="row"><label for="simai">Simai</label><small id="size"></small></div>
+      <textarea id="simai" required spellcheck="false" autocapitalize="off" placeholder="(120){4}1,2,E"></textarea>
+      <small>Khi lưu, hệ thống bỏ chú thích || và khoảng trắng thừa ở cuối dòng.</small>
+      <div class="timing">
+        <div><label for="bpm">BPM mở đầu</label><input id="bpm" type="number" required step="any"><button type="button" id="detect">Lấy từ Simai</button></div>
+        <div><label for="offset">Offset (ms)</label><input id="offset" type="number" required step="1"><div class="row"><button type="button" data-step="-10">−10</button><button type="button" data-step="0">Về 0</button><button type="button" data-step="10">+10</button></div></div>
+      </div>
+      <div class="row actions"><button type="button" id="visibility"></button><button class="primary" id="save"></button></div>
+    </form>
+  </dialog>
+  <dialog id="review" aria-labelledby="reviewTitle">
+    <h2 id="reviewTitle"></h2><div id="changes"></div>
+    <div class="row actions"><button id="back" autofocus>Quay lại</button><button id="approve" class="primary"></button></div>
+  </dialog>
+</body>
+</html>
