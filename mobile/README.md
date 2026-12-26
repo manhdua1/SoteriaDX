@@ -39,6 +39,42 @@ or simulator.
   downloads a full snapshot to fill in the new metadata. Until then, fields
   not present in the old cache remain `Unknown`.
 
+## Chart Preview
+
+Open a chart's details and tap **Chart preview** on an Expert, Master, or
+Re:MASTER chart. The app requests the preview only when opened. The viewer is
+silent: it does not play or sync to the song. **Playback** changes timeline
+speed; **Note speed** changes how early notes appear. Leaving the app pauses
+playback. A previously cached preview can be shown with a stale warning if
+the service is temporarily unreachable; uncached charts need the service.
+Not all charts have a preview, and unsupported Simai cannot be played.
+
+### Local Worker over Android USB (Debug Only)
+
+1. With Node.js 22.19 or later, run `npm ci`, `npm run db:migrate:local`, and
+  `npm run db:seed:local` in `preview-service/`. Seeding requires a local
+  `data-pipeline/output/previews.json` with authorized preview data and a
+  stopped dev server. See `preview-service/README.md` for details.
+2. Run `npm run dev` in `preview-service/` and leave it running. On the host,
+  check that `GET http://127.0.0.1:8787/api/v1/previews/manifest` returns HTTP
+  200 and a nonempty `charts` map. An unseeded DB can return an empty map.
+3. Connect one Android device with USB debugging enabled and accept its
+  authorization prompt. With Android SDK Platform-Tools on `PATH`, check
+  that `adb -d get-state` reports `device`, then run
+  `adb -d reverse tcp:8787 tcp:8787`. This maps the phone's loopback port to
+  the host Worker without exposing it to the LAN. Reapply after reconnecting
+  if needed; remove with `adb -d reverse --remove tcp:8787` when finished.
+4. Open an Android debug build and select a chart whose sheet ID is in the
+  manifest. The debug build defaults to `http://127.0.0.1:8787`; building
+  with `flutter build apk --debug` does not install it, and `adb reverse`
+  does not install or launch anything. The first catalog import still
+  needs network access independently of the Worker.
+
+The USB loopback setup is Android debug only. Non-debug builds do not default
+to the local Worker and require an HTTPS origin via `PREVIEW_BASE_URL` at
+build time to load previews. The local setup does not deploy a production API
+or verify iOS behavior.
+
 ## Arcade Map
 
 - Open **Profile > Arcade Map** to search the initial Ho Chi Minh City view
@@ -58,7 +94,14 @@ or simulator.
 From `mobile/`, run `flutter test --concurrency=1` for offline tests and
 `flutter analyze` for static checks. Widget tests use local fixtures for Chart
 Explorer flows and fake arcade API, location, favorites, tiles, and directions
-for Arcade Map flows, including compact phone layouts.
+for Arcade Map flows, including compact phone layouts. Preview widget tests
+exercise the route from chart details, loading and retry, playback controls,
+background pause, and compact portrait and landscape layouts.
+
+With a seeded local Worker running, set `PREVIEW_SMOKE_CHART_ID` in the test
+process environment to a playable sheet ID from the manifest before running
+the same test command. This enables the normally skipped desktop integration
+test for a cold fetch, conditional reload, and simulated offline cache reuse.
 
 Run `flutter test --concurrency=1 --dart-define=LIVE_CATALOG=true` with network
 access to also import the upstream catalog into temporary SQLite storage and
