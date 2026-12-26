@@ -299,25 +299,73 @@ class _PlayerState extends State<_Player>
     children: [
       ValueListenableBuilder<int>(
         valueListenable: time,
-        builder: (_, us, _) => Column(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            key: const ValueKey('preview-density'),
+            painter: _Density(metrics),
+          ),
+        ),
+        builder: (_, us, density) => Column(
           children: [
-            Slider(
-              key: const ValueKey('preview-seek'),
-              min: start.toDouble(),
-              max: timeline.endUs.toDouble(),
-              value: us.toDouble(),
-              activeColor: mint,
-              inactiveColor: line,
-              semanticFormatterCallback: (v) => stamp(v.round()),
-              onChangeStart: (_) {
-                resumeAfterScrub = ticker.isActive;
-                if (resumeAfterScrub) pause();
-              },
-              onChanged: (v) => seek(v.round()),
-              onChangeEnd: (_) {
-                if (resumeAfterScrub && time.value < timeline.endUs) play();
-                resumeAfterScrub = false;
-              },
+            SizedBox(
+              height: 60,
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    top: 6,
+                    bottom: 24,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        density!,
+                        Align(
+                          alignment: Alignment(
+                            2 * (us - start) / (timeline.endUs - start) - 1,
+                            0,
+                          ),
+                          child: const SizedBox(
+                            width: 1.5,
+                            height: double.infinity,
+                            child: ColoredBox(color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 48,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Slider(
+                        key: const ValueKey('preview-seek'),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        min: start.toDouble(),
+                        max: timeline.endUs.toDouble(),
+                        value: us.toDouble(),
+                        activeColor: mint,
+                        inactiveColor: line,
+                        semanticFormatterCallback: (v) => stamp(v.round()),
+                        onChangeStart: (_) {
+                          resumeAfterScrub = ticker.isActive;
+                          if (resumeAfterScrub) pause();
+                        },
+                        onChanged: (v) => seek(v.round()),
+                        onChangeEnd: (_) {
+                          if (resumeAfterScrub && time.value < timeline.endUs) {
+                            play();
+                          }
+                          resumeAfterScrub = false;
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
             Text(
               '${stamp(us)}  /  ${stamp(timeline.endUs)}',
@@ -329,11 +377,11 @@ class _PlayerState extends State<_Player>
           ],
         ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 4),
       Wrap(
         alignment: WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
+        spacing: MediaQuery.sizeOf(context).width >= 760 ? 2 : 0,
         children: [
           IconButton(
             tooltip: 'Restart',
@@ -345,12 +393,17 @@ class _PlayerState extends State<_Player>
             onPressed: () => seek(time.value - 5000000),
             icon: const Icon(Icons.replay_5),
           ),
+          IconButton(
+            tooltip: 'Back 0.1 seconds',
+            onPressed: () => seek(time.value - 100000),
+            icon: const Icon(Icons.chevron_left),
+          ),
           IconButton.filled(
             tooltip: ticker.isActive ? 'Pause' : 'Play',
             style: IconButton.styleFrom(
               backgroundColor: mint,
               foregroundColor: Colors.black,
-              minimumSize: const Size.square(60),
+              minimumSize: const Size.square(52),
             ),
             onPressed: ticker.isActive ? pause : play,
             icon: Icon(
@@ -359,17 +412,22 @@ class _PlayerState extends State<_Player>
             ),
           ),
           IconButton(
+            tooltip: 'Forward 0.1 seconds',
+            onPressed: () => seek(time.value + 100000),
+            icon: const Icon(Icons.chevron_right),
+          ),
+          IconButton(
             tooltip: 'Forward 5 seconds',
             onPressed: () => seek(time.value + 5000000),
             icon: const Icon(Icons.forward_5),
           ),
         ],
       ),
-      const SizedBox(height: 14),
       const Divider(color: line),
       Wrap(
         alignment: WrapAlignment.center,
-        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 32,
         children: [
           speed(
             'Playback',
@@ -391,17 +449,17 @@ class _PlayerState extends State<_Player>
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final chart = widget.chart;
-      final split = box.maxWidth >= 660 && box.maxWidth > box.maxHeight;
+      final split = box.maxWidth >= 600 && box.maxWidth > box.maxHeight;
       final side = split
-          ? math.min(box.maxWidth * .52, box.maxHeight)
-          : math.min(box.maxWidth - 16, math.max(224.0, box.maxHeight - 355));
+          ? math.min(box.maxWidth - 320, box.maxHeight)
+          : box.maxWidth;
       final board = Semantics(
         label: 'Silent circular chart animation',
         image: true,
         child: RepaintBoundary(
           child: CustomPaint(
             key: const ValueKey('preview-board'),
-            size: Size.square(side.clamp(0.0, 620.0)),
+            size: Size.square(side.clamp(0.0, 640.0)),
             painter: PreviewBoard(metrics, time, tapSpeed, touchSpeed),
           ),
         ),
@@ -440,11 +498,14 @@ class _PlayerState extends State<_Player>
               ],
             ),
           if (!split) board,
-          controls(),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: controls(),
+          ),
         ],
       );
       final scroll = SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: content,
       );
       return Center(
@@ -462,4 +523,39 @@ class _PlayerState extends State<_Player>
       );
     },
   );
+}
+
+class _Density extends CustomPainter {
+  const _Density(this.metrics);
+  final PreviewMetrics metrics;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (metrics.peak == 0) return;
+    final width = size.width / metrics.bins.length;
+    final unit = size.height / metrics.peak;
+    final paint = Paint();
+    for (final (index, bin) in metrics.bins.indexed) {
+      var y = size.height;
+      for (final kind in DensityKind.values) {
+        final height = bin[kind.index] * unit;
+        if (height == 0) continue;
+        y -= height;
+        paint.color = switch (kind) {
+          DensityKind.tap => const Color(0xffff409a),
+          DensityKind.hold => const Color(0xffffd529),
+          DensityKind.touch => mint,
+          DensityKind.slide => const Color(0xff76d8ff),
+          DensityKind.breakNote => const Color(0xffff7626),
+        };
+        canvas.drawRect(
+          Rect.fromLTWH(index * width, y, width * .85, height),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Density oldDelegate) => oldDelegate.metrics != metrics;
 }
