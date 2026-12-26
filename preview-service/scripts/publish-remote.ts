@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import {
-  compilerAcceptedRows, isApplyAuthorized, parsePublishArgs, parsePublishExport, planPublish, PublishError,
-  publishBatches, readRemoteRows, wranglerResults,
+  acknowledgeWranglerImport, compilerAcceptedRows, isApplyAuthorized, parsePublishArgs, parsePublishExport,
+  planPublish, PublishError, publishBatches, readRemoteRows,
 } from './preview-publisher.ts';
 
 const service = fileURLToPath(new URL('../', import.meta.url));
@@ -83,11 +83,14 @@ async function main() {
     // Freeze the resolved UUID for all child commands; do not copy unrelated bindings or secrets.
     await writeFile(config, JSON.stringify({ account_id: account, send_metrics: false,
       d1_databases: [{ binding: 'PREVIEW_DB', database_name: name, database_id: id }] }), { flag: 'wx', mode: 0o600 });
-    const execute = async (args: string[], message: string) => decode(await run(process.execPath,
+    const execute = (args: string[], message: string) => run(process.execPath,
       [wrangler, 'd1', 'execute', 'PREVIEW_DB', '--config', config, '--remote', '--json', ...args], dir, message,
-    ), 'Invalid Wrangler D1 JSON output.');
-    const select = () => readRemoteRows((sql) => execute(['--command', sql],
-      'Remote D1 read failed. Check authenticated Wrangler access and the target migration.'));
+    );
+    const select = () => readRemoteRows(async (sql) => {
+      const stdout = await execute(['--command', sql],
+        'Remote D1 read failed. Check authenticated Wrangler access and the target migration.');
+      return decode(stdout, 'Invalid Wrangler D1 JSON output.');
+    });
     const remote = await select();
     const plan = planPublish(accepted, remote);
     const batches = publishBatches(plan.changed);
@@ -102,7 +105,7 @@ async function main() {
       const failure = `Remote D1 apply stopped after ${submitted} rows in acknowledged batches. Rerun dry-run to reconcile.`;
       try {
         await writeFile(file, batch.sql, { flag: 'wx', mode: 0o600 });
-        if (wranglerResults(await execute(['--file', file, '--yes'], failure)).length !== 1) throw new Error();
+        acknowledgeWranglerImport(await execute(['--file', file, '--yes'], failure), batch.count);
         submitted += batch.count;
       } catch {
         throw new PublishError(failure);

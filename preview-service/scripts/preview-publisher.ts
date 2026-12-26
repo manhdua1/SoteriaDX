@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { stripVTControlCharacters } from 'node:util';
 import { parseSeed, sheetIdPattern } from './preview-seed.ts';
 import type { ChartBindings } from './preview-seed.ts';
 
@@ -64,6 +65,24 @@ export function wranglerResults(response: unknown): unknown[] {
     throw new PublishError('Unexpected Wrangler D1 response.');
   }
   return response[0].results;
+}
+
+export function acknowledgeWranglerImport(stdout: string, count: number): void {
+  // Wrangler 4.177's import spinner writes progress to stdout even with --json.
+  const spinnerLine = /^(?:\u251c (?:Checking if file needs uploading|\u{1f300} Uploading .+)|\u2502(?: \u{1f300} Uploading complete\.)?)$/u;
+  const lines = stdout.trimStart().split(/\r?\n/);
+  const firstJson = lines.findIndex((line) => !spinnerLine.test(stripVTControlCharacters(line)));
+  const unexpected = () => new PublishError('Unexpected Wrangler D1 import acknowledgment.');
+  let response: unknown;
+  if (firstJson < 0) throw unexpected();
+  try { response = JSON.parse(lines.slice(firstJson).join('\n')); } catch { throw unexpected(); }
+  const results = wranglerResults(response);
+  const [summary] = results;
+  const completion: unknown = Array.isArray(response) ? response[0] : undefined;
+  if (results.length !== 1 || !isRecord(summary) || summary['Total queries executed'] !== count
+      || !isRecord(completion) || typeof completion.finalBookmark !== 'string' || !completion.finalBookmark) {
+    throw unexpected();
+  }
 }
 
 export async function readRemoteRows(select: (sql: string) => Promise<unknown>): Promise<RemoteRows> {

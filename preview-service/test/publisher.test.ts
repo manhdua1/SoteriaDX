@@ -3,7 +3,8 @@ import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { beforeAll, expect, it, vi } from 'vitest';
 import {
-  compilerAcceptedRows, isApplyAuthorized, parsePublishArgs, parsePublishExport, planPublish, publishBatches, readRemoteRows,
+  acknowledgeWranglerImport, compilerAcceptedRows, isApplyAuthorized, parsePublishArgs, parsePublishExport,
+  planPublish, publishBatches, readRemoteRows,
 } from '../scripts/preview-publisher.ts';
 import type { ChartBindings } from '../scripts/preview-seed.ts';
 
@@ -83,6 +84,34 @@ it('bounds future SQL files by row count, batch bytes and statement bytes', () =
   expect(batches.map((batch) => batch.count)).toEqual([6, 4]);
   expect(batches.every((batch) => batch.sql.length <= 512 * 1024)).toBe(true);
   expect(() => publishBatches([makeRow(first, checksum, 'a'.repeat(50_000))])).toThrow('statement size limit');
+});
+
+const importSummary = {
+  success: true, finalBookmark: 'synthetic-bookmark',
+  results: [{ 'Total queries executed': 50, 'Rows read': 0, 'Rows written': 0, 'Database size (MB)': '0.01' }],
+  meta: { duration: 1, rows_read: 0, rows_written: 0, size_after: 10_000 },
+};
+const importCheck = '\u251c Checking if file needs uploading\n\u2502\n';
+
+it('acknowledges completed remote imports with or without Wrangler spinner output', () => {
+  const json = JSON.stringify([importSummary], null, 2);
+  const upload = '\u001b[90m\u251c\u001b[39m \u{1f300} Uploading synthetic.sql\n'
+    + '\u2502 \u{1f300} Uploading complete.\n\u2502\n';
+  for (const stdout of [json, importCheck + json, (importCheck + upload + json).replaceAll('\n', '\r\n')]) {
+    expect(() => acknowledgeWranglerImport(stdout, 50)).not.toThrow();
+  }
+});
+
+it('does not acknowledge failed, malformed, or incomplete remote imports', () => {
+  const json = JSON.stringify([importSummary]);
+  for (const stdout of [importCheck, importCheck + '{"error":{"text":"failed"}}',
+    `unexpected output\n${json}`, `${json}\nunexpected output`,
+    JSON.stringify([{ ...importSummary, success: false }]),
+    JSON.stringify([{ ...importSummary, finalBookmark: '' }]),
+    JSON.stringify([{ ...importSummary, results: [{ 'Total queries executed': 49 }] }]),
+    JSON.stringify(result(importSummary.results)), json.slice(0, -1)]) {
+    expect(() => acknowledgeWranglerImport(stdout, 50)).toThrow();
+  }
 });
 
 it('round-trips escaped SQL in local D1 and preserves trigger versions, absent rows and idempotence', async () => {
