@@ -1,7 +1,7 @@
 # SoteriaDX Preview Service
 
 API chỉ đọc cho bản xem trước chart, chạy trên Cloudflare Workers với Hono và D1.
-Migration tạo lược đồ và bộ đếm ban đầu; không có dữ liệu chart, importer hay API ghi.
+Migration tạo lược đồ và bộ đếm ban đầu; repo không chứa dữ liệu chart và API không cho phép ghi.
 
 ## Chạy cục bộ
 
@@ -10,13 +10,27 @@ Yêu cầu Node.js 22.19 trở lên. Chạy trong thư mục `preview-service/`:
 ```text
 npm ci
 npm run db:migrate:local
+npm run db:seed:local
 npm run dev
 ```
 
-Wrangler có thể hỏi xác nhận khi áp dụng migration lần đầu. Sau khi chạy dev,
-`http://localhost:8787/api/v1/previews/manifest` trả `200` với `{"revision":0,"charts":{}}`
-nếu cơ sở dữ liệu mới. ID của binding `PREVIEW_DB` trong `wrangler.jsonc` chỉ là
-giá trị giữ chỗ. Các lệnh trên không cần tài khoản Cloudflare hay secret.
+Wrangler có thể hỏi xác nhận khi áp dụng migration lần đầu. ID của binding `PREVIEW_DB`
+trong `wrangler.jsonc` chỉ là giá trị giữ chỗ. Các lệnh trên không cần tài khoản Cloudflare hay secret.
+
+Seeder chỉ đọc `../data-pipeline/output/previews.json` đã xuất sẵn trên máy; không tải dữ liệu
+và không ghi lên Cloudflare. Kiểm tra toàn bộ JSON trước khi ghi vào D1 cục bộ
+(`.wrangler/state/v3`). Chạy seed khi dev đã dừng. Mỗi lô ghi là một giao dịch; nếu một lô
+thất bại, có thể chạy lại để tiếp tục. Chart trong tệp được thêm, cập nhật hoặc bật lại;
+chart không có trong tệp được giữ nguyên. Trigger D1 cấp revision và version cục bộ,
+không dùng version từ JSON. Chạy lại cùng tệp phải báo `0 changed` và giữ nguyên revision.
+Không commit tệp dữ liệu hoặc thư mục trạng thái Wrangler.
+
+Dev chỉ lắng nghe tại `127.0.0.1:8787`. Gọi `GET /api/v1/previews/manifest` và
+`GET /api/v1/previews/:sheetId` (chọn một ID từ manifest) để kiểm tra `200`; gửi lại
+`ETag` qua `If-None-Match` để kiểm tra `304` không có body. Nếu bỏ qua seed trên DB mới,
+manifest trả `{"revision":0,"charts":{}}`. Với đúng một thiết bị Android USB đã xác thực,
+kiểm tra `adb -d get-state`, rồi chạy `adb -d reverse tcp:8787 tcp:8787` để thiết bị truy cập
+qua `http://127.0.0.1:8787`. Không cần cài APK cho bước này.
 
 ```text
 npm test
