@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { test } from 'node:test';
-import { catalogEntries, loadCatalog } from './catalog.ts';
+import { loadCatalog, parseCatalog } from './catalog.ts';
 import { adminServer, listen } from './http.ts';
 import { openLocal, productionStore } from './store.ts';
 import { canonicalChart, validateWithDart } from './validation.ts';
@@ -12,15 +12,16 @@ const id = 'dsht_2222222222';
 const otherId = 'dsht_3333333333';
 const chart = { simai: '(120){4}1,\r\n2,E || remove this comment', initialBpm: 120, offsetMs: -25 };
 const newChart = { sheetId: id, ...chart };
-type TestRecord = { active: boolean; version: string; simai?: string; offsetMs: number; metadata: { title: string } };
+type TestRecord = { sheetId: string; active: boolean; version: string; simai?: string; offsetMs: number; metadata: { title: string } };
 type TestBody = {
   mode: string; csrfToken: string; confirmationTtlMs: number; target: string; confirmationToken: string;
   record: TestRecord; records: TestRecord[]; unassigned: { sheetId: string }[]; error: { code: string };
 };
 
-async function start(store: Store, production = false, compile: Compiler = validateWithDart, now = Date.now, target = 'mock:db') {
+async function start(store: Store, production = false, compile: Compiler = validateWithDart, now = Date.now, target = 'mock:db',
+  catalog = loadCatalog(true)) {
   const server = adminServer({ mode: production ? 'production' : 'test', target: production ? target : 'disposable',
-    store, catalog: loadCatalog(true), compile, now });
+    store, catalog, compile, now });
   const origin = await listen(server, 0);
   const session = await fetch(`${origin}/api/session`).then(async (r) => await r.json() as TestBody);
   const mutationHeaders = { origin, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' };
@@ -49,11 +50,89 @@ test('canonical normalization and checksum match pipeline float JSON', () => {
   assert.throws(() => canonicalChart({ ...chart, offsetMs: 0.5 }), { code: 'invalid_offset' });
 });
 
-test('catalog includes lightweight metadata and ignores nonregular chart types', () => {
-  const entries = catalogEntries({ schemaVersion: 1, songs: [{ title: 'Song', artist: 'Artist', sheets: [
+test('catalog retains lightweight metadata and tracks nonregular IDs even without display metadata', () => {
+  const { entries, ineligibleIds } = parseCatalog({ schemaVersion: 1, songs: [{ title: 'Song', artist: 'Artist', sheets: [
     { id, type: 'dx', difficulty: 'expert', level: '12+', simai: 'ignore' }, { id: otherId, type: 'utage' },
-  ] }] });
+  ] }, { sheets: [{ id: 'dsht_4444444444', type: 'std', difficulty: 'basic' }] }] });
   assert.deepEqual([...entries.values()], [{ sheetId: id, title: 'Song', artist: 'Artist', type: 'dx', difficulty: 'expert', level: '12+' }]);
+  assert.deepEqual([...ineligibleIds], [otherId, 'dsht_4444444444']);
+});
+
+test('unassigned only offers eligible sheets; manual writes cannot activate known ineligible sheets', async (t) => {
+  const { db, store, dispose } = await openLocal(true);
+  t.after(dispose);
+  const basic = 'dsht_5555555555';
+  const advanced = 'dsht_6666666666';
+  const utage = 'dsht_7777777777';
+  const unknown = 'dsht_8888888888';
+  const remaster = 'dsht_9999999999';
+  const loadDemo = loadCatalog(true);
+  const catalog = async () => {
+    const demo = await loadDemo();
+    const extra = parseCatalog({ schemaVersion: 1, songs: [{ title: 'Extra', artist: 'Fixture', sheets: [
+      { id: utage, type: 'utage', difficulty: 'master' }, { id: remaster, type: 'std', difficulty: 'Re:MASTER' },
+    ] }] });
+    return { ...demo, entries: new Map([...demo.entries, ...extra.entries]),
+      ineligibleIds: new Set([...demo.ineligibleIds, ...extra.ineligibleIds]) };
+  };
+  let compiled = 0;
+  const app = await start(store, false, async () => { compiled++; }, Date.now, 'mock:db', catalog);
+  t.after(app.close);
+  const { call } = app;
+  assert.deepEqual((await call('/api/charts')).body.unassigned.map((entry) => entry.sheetId),
+    [id, otherId, 'dsht_4444444444', remaster]);
+  for (const sheetId of [basic, advanced, utage]) {
+    const rejected = await call('/api/charts', 'POST', { ...chart, sheetId });
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.body.error.code, 'ineligible_sheet');
+    assert.equal((await call(`/api/charts/${sheetId}`)).status, 404);
+  }
+
+  await db.prepare(`INSERT INTO chart_previews (sheet_id, simai, initial_bpm, offset_ms, checksum, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)`).bind(basic, chart.simai, chart.initialBpm, chart.offsetMs, 'fixture', new Date().toISOString()).run();
+  const path = `/api/charts/${basic}`;
+  const existing = await call(path);
+  assert.equal(existing.status, 200);
+  assert.equal(existing.body.record.metadata.title, 'Fixture Alpha');
+  assert.equal((await call('/api/charts')).body.records[0]?.sheetId, basic);
+  const hidden = await call(`${path}/hide`, 'POST', { version: existing.body.record.version });
+  assert.equal(hidden.status, 200);
+  const restore = await call(`${path}/restore`, 'POST', { version: hidden.body.record.version });
+  assert.equal(restore.status, 422);
+  assert.equal(restore.body.error.code, 'ineligible_sheet');
+  assert.equal((await call(path)).body.record.active, false);
+  assert.equal(compiled, 0);
+  assert.equal((await call('/api/charts', 'POST', { ...chart, sheetId: unknown })).status, 201);
+  assert.equal(compiled, 1);
+});
+
+test('Production list reads all 2101 rows in bounded Wrangler JSON pages', async (t) => {
+  const alphabet = '23456789abcdefghjkmnpqrstvwxyz';
+  const rows = Array.from({ length: 2101 }, (_, index) => ({
+    sheetId: `dsht_2222222${alphabet[Math.floor(index / alphabet.length ** 2)]}${alphabet[Math.floor(index / alphabet.length) % alphabet.length]}${alphabet[index % alphabet.length]}`,
+    initialBpm: 120, offsetMs: 0, checksum: 'a'.repeat(64), updatedAt: '2026-01-01T00:00:00.000Z',
+    active: 1, activeVersion: index + 1,
+  }));
+  const pages: number[] = [];
+  const app = await start(productionStore(async (sql, write) => {
+    assert.equal(write, false);
+    assert.doesNotMatch(sql, /\bsimai\b/i);
+    const cursor = /WHERE p\.sheet_id > CAST\(X'([0-9a-f]*)' AS TEXT\) ORDER BY p\.sheet_id LIMIT (\d+)$/.exec(sql);
+    assert.ok(cursor);
+    const limit = Number(cursor[2]);
+    assert.ok(limit > 0 && limit <= 500);
+    const after = Buffer.from(cursor[1]!, 'hex').toString('utf8');
+    const results = rows.filter(({ sheetId }) => sheetId > after).slice(0, limit);
+    pages.push(results.length);
+    const stdout = JSON.stringify([{ success: true, results }], null, 2);
+    assert.ok(Buffer.byteLength(stdout) < 4 * 1024 * 1024);
+    return stdout;
+  }), true);
+  t.after(app.close);
+  const result = await app.call('/api/charts');
+  assert.equal(result.status, 200);
+  assert.deepEqual(pages, [500, 500, 500, 500, 101]);
+  assert.deepEqual(result.body.records.map(({ sheetId }) => sheetId), rows.map(({ sheetId }) => sheetId));
 });
 
 test('HTTP guards, real compiler, CRUD and migration triggers in disposable D1', async (t) => {
@@ -154,7 +233,12 @@ test('every Production mutation requires a short-lived, single-use, action-bound
   };
   let now = Date.now();
   const store = productionStore(execute);
-  const app = await start(store, true, async () => {}, () => now);
+  const loadDemo = loadCatalog(true);
+  let ineligible = false;
+  const app = await start(store, true, async () => {}, () => now, 'mock:db', async () => {
+    const catalog = await loadDemo();
+    return ineligible ? { ...catalog, ineligibleIds: new Set([...catalog.ineligibleIds, id]) } : catalog;
+  });
   t.after(app.close);
   const secondTarget = await start(store, true, async () => {}, () => now, 'mock:another-db');
   t.after(secondTarget.close);
@@ -162,6 +246,19 @@ test('every Production mutation requires a short-lived, single-use, action-bound
   const path = `/api/charts/${id}`;
   const changedBody = { ...newChart, simai: "(120){4}1,';DROP TABLE chart_previews;--,E" };
   assert.equal((await call('/api/charts', 'POST', newChart)).status, 403);
+  const basic = 'dsht_5555555555';
+  for (const [operation, body] of [['create', { ...chart, sheetId: basic }], ['restore', { version: '0'.repeat(64) }]]) {
+    const refused = await call('/api/confirm', 'POST', { operation, sheetId: basic, body });
+    assert.equal(refused.status, 422);
+    assert.equal(refused.body.error.code, 'ineligible_sheet');
+  }
+  const staleEligibility = await confirm('create', id, newChart);
+  ineligible = true;
+  const refused = await call('/api/charts', 'POST', newChart, staleEligibility);
+  assert.equal(refused.status, 422);
+  assert.equal(refused.body.error.code, 'ineligible_sheet');
+  ineligible = false;
+  assert.equal((await call('/api/charts', 'POST', newChart, staleEligibility)).status, 403);
   const wrongChart = await confirm('create', id, newChart);
   assert.equal((await call('/api/charts', 'POST', { ...newChart, sheetId: otherId }, wrongChart)).status, 403);
   assert.equal((await call('/api/charts', 'POST', newChart, wrongChart)).status, 403);

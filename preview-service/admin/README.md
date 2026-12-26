@@ -1,14 +1,21 @@
-# Preview Admin (Node only)
+# Preview Admin
 
-Run from `preview-service/` with Node 22.19+ and `npm ci`. This server is not part of the public Worker. Do not reverse-proxy or forward its ports.
+## Bắt đầu nhanh
 
-| Command | URL | Database |
+Trong `preview-service/`, dùng Node 22.19 trở lên và chạy `npm ci`. Admin chỉ chạy trên máy của bạn, không thuộc Worker công khai. Không chuyển tiếp cổng hoặc đặt sau reverse proxy.
+
+| Lệnh | Địa chỉ | Cơ sở dữ liệu |
 | --- | --- | --- |
-| `npm run admin` | `http://127.0.0.1:8789/` | Existing migrated local D1. Run `npm run db:migrate:local` if needed and stop other local Wrangler processes first. |
-| `npm run admin -- --test` | `http://127.0.0.1:8791/` | Empty, migrated, disposable D1 and the synthetic demo catalog. Resets on restart; no production credentials or network catalog lookup. |
-| `npm run admin -- --production` | `http://127.0.0.1:8790/` | Fixed `PREVIEW_DB` name/UUID from local `wrangler.jsonc`. Uses installed Wrangler and its existing authentication; no migration or mutation at startup. |
+| `npm run admin -- --test` | `http://127.0.0.1:8791/` | D1 tạm, ban đầu trống, dùng danh mục mẫu. Dữ liệu mất khi khởi động lại. Không cần đăng nhập Cloudflare hoặc tải danh mục qua mạng. |
+| `npm run admin` | `http://127.0.0.1:8789/` | D1 cục bộ có sẵn. Dừng các tiến trình Wrangler cục bộ khác; chạy `npm run db:migrate:local` nếu chưa tạo bảng. |
+| `npm run admin -- --production` | `http://127.0.0.1:8790/` | D1 thật theo tên và UUID của `PREVIEW_DB` trong `wrangler.jsonc`. Dùng phiên đăng nhập Wrangler hiện có; không ghi dữ liệu khi khởi động. |
 
-Set `PREVIEW_ADMIN_PORT` to override the port. Use `127.0.0.1`, not `localhost`. For mutations that compile Simai, run `flutter pub get` in `mobile/` first and have Dart on `PATH` or set `PREVIEW_DART` to its executable. For the Windows SDK at `$env:TEMP\soteriadx-flutter-sdk`, add its `bin` directory to `PATH` for Flutter and point `PREVIEW_DART` at `$env:TEMP\soteriadx-flutter-sdk\bin\cache\dart-sdk\bin\dart.exe`. Use `PUB_CACHE=D:\PubCache` in this workspace. `npm run test:admin` uses the real compiler, disposable D1 and mocked Wrangler; it never contacts Production.
+1. Bắt đầu ở chế độ Test. Dùng `127.0.0.1`, không dùng `localhost`. Nếu cổng bị trùng, đặt `PREVIEW_ADMIN_PORT`.
+2. Để lưu hoặc khôi phục chart, chạy `flutter pub get` trong `mobile/`. Đặt Dart trong `PATH` hoặc trỏ `PREVIEW_DART` đến tệp thực thi. Với SDK Windows tại `$env:TEMP\soteriadx-flutter-sdk`, thêm thư mục `bin` vào `PATH` và đặt `PREVIEW_DART` thành `$env:TEMP\soteriadx-flutter-sdk\bin\cache\dart-sdk\bin\dart.exe`. Workspace này dùng `PUB_CACHE=D:\PubCache`.
+3. Chọn **Thêm chart**, tìm sheet chưa gán hoặc nhập Sheet ID. Thử `dsht_2222222222` với Simai `(120){4}1,2,E`, BPM mở đầu `120`, offset `0` ms. Danh sách chưa gán chỉ hiện DX/STD Expert, Master và Re:MASTER. Nhập ID thủ công không bỏ qua kiểm tra với sheet đã biết trong danh mục.
+4. Mở chart có sẵn để xem, sửa hoặc ẩn. Chart đã ẩn vẫn có trong thư viện; sheet không đủ điều kiện không thể khôi phục. Khi ghi vào Production, kiểm tra đúng cơ sở dữ liệu, sheet và thay đổi trước khi xác nhận. Nếu lỗi `503`, tải lại chart để kiểm tra kết quả trước khi thử lại.
+
+`npm run test:admin` dùng trình biên dịch thật, D1 tạm và Wrangler giả lập; không kết nối Production.
 
 ## UI files
 
@@ -31,7 +38,7 @@ All URLs are same-origin. For every `POST` and `PUT`, send `Content-Type: applic
 
 - Session `mode` is `local`, `test`, or `production`. `target` identifies the DB. `confirmationTtlMs` is `60000` in Production and `null` otherwise.
 - A list record has `sheetId`, `initialBpm`, `offsetMs`, `checksum`, `updatedAt` (ISO UTC), `active` (boolean), `version` (opaque string, not the public Worker's numeric version), and `metadata` (object or `null`). Detail and mutation responses add `simai`. The list includes active and hidden records. There is no hard delete or ID change.
-- Metadata and `unassigned` items have `{ sheetId, title, artist, difficulty, type, level }`. `type` is `dx` or `std`; `level` is a display string or `null`. `catalogSource` is `cache`, `public` or `unavailable`. Search this lightweight response client-side by ID or metadata, including `unassigned` for creation. Hidden IDs are assigned. Manual valid IDs work even when metadata is unavailable. The server uses `../data-pipeline/state/dxdata.json` if available, otherwise the fixed public DXRating endpoint; restart to reload a successful snapshot.
+- Metadata and `unassigned` items have `{ sheetId, title, artist, difficulty, type, level }`. `type` is `dx` or `std`; `level` is a display string or `null`. `catalogSource` is `cache`, `public` or `unavailable`. `unassigned` contains only eligible DX/STD Expert, Master and Re:MASTER sheets; hidden IDs are assigned. Known ineligible IDs return `422 ineligible_sheet` on create and restore, including Production confirmation. Existing records remain readable and can be hidden. Valid IDs unknown to the catalog can still be entered manually. The server uses `../data-pipeline/state/dxdata.json` if available, otherwise the fixed public DXRating endpoint; restart to reload a successful snapshot.
 - `initialBpm` must match the opening BPM. `offsetMs` is a signed integer in milliseconds. Simai is limited to 40 KiB of UTF-8 text and normalized before saving. Test with `dsht_2222222222`, Simai `(120){4}1,2,E`, BPM `120`, offset `0`.
 - Error envelopes are `{ error: { code, message } }`. `409 conflict` means reload and review again; `422` means invalid input or compiler rejection; `403` means an origin/CSRF/confirmation check failed. `503` from Production can mean a write's outcome is unknown: reload the chart before doing anything else.
 

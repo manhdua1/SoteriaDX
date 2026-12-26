@@ -84,6 +84,14 @@ export function adminServer({ mode, target, store, catalog, compile, now = Date.
   const confirmations = new Map<string, Confirmation>();
   const production = mode === 'production';
   const fingerprint = (action: ReturnType<typeof mutation>) => hash(JSON.stringify([target, action]));
+  async function checkEligibility({ operation, sheetId }: ReturnType<typeof mutation>) {
+    if (operation !== 'create' && operation !== 'restore') return;
+    const metadata = await catalog();
+    if (metadata.ineligibleIds.has(sheetId)) {
+      throw new AdminError(422, 'ineligible_sheet', 'Only DX or STD Expert, Master and Re:MASTER sheets can be created or restored.');
+    }
+    return metadata;
+  }
   const saveJson = (response: ServerResponse, status: number, value: unknown) => {
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     response.end(JSON.stringify(value));
@@ -121,7 +129,7 @@ export function adminServer({ mode, target, store, catalog, compile, now = Date.
       const ids = new Set(rows.map((row) => row.sheetId));
       return saveJson(response, 200, { catalogSource: metadata.source,
         records: rows.map((row) => ({ ...row, metadata: metadata.entries.get(row.sheetId) ?? null })),
-        unassigned: [...metadata.entries.values()].filter(({ sheetId }) => !ids.has(sheetId)) });
+        unassigned: [...metadata.entries.values()].filter(({ sheetId }) => !ids.has(sheetId) && !metadata.ineligibleIds.has(sheetId)) });
     }
     const parts = /^\/api\/charts\/([^/]+)(?:\/(hide|restore))?$/.exec(path);
     const id = parts?.[1];
@@ -146,6 +154,7 @@ export function adminServer({ mode, target, store, catalog, compile, now = Date.
           !isSheetId(body.sheetId) || !isObject(body.body)) throw badBody();
       const action = mutation(body.operation, body.sheetId, body.body);
       if (action.sheetId !== body.sheetId) throw badBody();
+      await checkEligibility(action);
       const issuedAt = now();
       for (const [key, entry] of confirmations) if (entry.expiresAt <= issuedAt) confirmations.delete(key);
       if (confirmations.size >= 64) throw new AdminError(429, 'too_many_confirmations', 'Wait for previous confirmations to expire.');
@@ -164,6 +173,7 @@ export function adminServer({ mode, target, store, catalog, compile, now = Date.
     }
     const action = mutation(operation, id, body);
     if (production && confirmation?.digest !== fingerprint(action)) throw confirmError();
+    const actionCatalog = await checkEligibility(action);
     let chart = action.chart;
     if (operation === 'restore') {
       const old = await store.get(action.sheetId);
@@ -173,7 +183,7 @@ export function adminServer({ mode, target, store, catalog, compile, now = Date.
     const payload = chart ? canonicalChart(chart) : null;
     if (payload) await compile(action.sheetId, payload);
     const record = await store.change(operation, action.sheetId, action.version, payload);
-    const metadata = (await catalog()).entries.get(action.sheetId) ?? null;
+    const metadata = (actionCatalog ?? await catalog()).entries.get(action.sheetId) ?? null;
     return saveJson(response, operation === 'create' ? 201 : 200, { record: { ...record, metadata } });
   }
 
