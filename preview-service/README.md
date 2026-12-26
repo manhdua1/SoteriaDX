@@ -42,6 +42,41 @@ Test chạy Worker và migration trên SQLite/D1 thật trong Miniflare với d�
 hợp, tách biệt với cơ sở dữ liệu cục bộ của `wrangler dev`. Lệnh `build` chỉ chạy
 Wrangler dry run, xuất bundle vào `dist/` và không triển khai.
 
+## Kiểm tra trước khi xuất bản lên D1 từ xa
+
+Chạy `npm run db:publish:remote` trong `preview-service/`. Mặc định là dry run; có thể
+chỉ định rõ bằng `npm run db:publish:remote -- --dry-run`. Dùng Wrangler đã xác thực
+với đúng tài khoản Cloudflare và `PREVIEW_DB` trỏ đến UUID thật trong `wrangler.jsonc`
+cục bộ. D1 đích phải có sẵn migration. Không commit cấu hình thật hoặc thông tin xác thực.
+
+Cần Flutter SDK và đã chạy `flutter pub get` trong `mobile/`. Đặt `PREVIEW_DART` thành
+đường dẫn tới Dart của Flutter SDK nếu không có `dart` (`dart.exe` trên Windows, không
+phải `dart.bat`) trên `PATH`. Ví dụ PowerShell:
+
+```powershell
+$env:PUB_CACHE = 'D:\PubCache'
+$env:PREVIEW_DART = Join-Path $env:TEMP 'soteriadx-flutter-sdk\bin\cache\dart-sdk\bin\dart.exe'
+npm run db:publish:remote
+```
+
+Publisher chỉ dùng `../data-pipeline/output/previews.json` có sẵn, kiểm tra cấu trúc
+và checksum rồi gọi chính `compileSimai` của ứng dụng Flutter. Chỉ chart biên dịch
+thành công mới được đưa vào kế hoạch. Lỗi tệp, lỗi tiến trình biên dịch hoặc báo cáo
+không hợp lệ sẽ dừng lệnh. Dry run chỉ dùng `SELECT` để đọc ID, checksum và cờ active;
+không tải nội dung lên D1 và chỉ in số lượng cùng tên/UUID đích. Chart bị loại hoặc
+không có trong tệp luôn được giữ nguyên. Checksum trùng và chart đang active thì bỏ qua,
+kể cả khi timestamp trong tệp đã đổi.
+
+Chế độ ghi dành cho lần chạy được phê duyệt riêng: `npm run db:publish:remote -- --apply --confirm-db <name:uuid>`.
+Giá trị xác nhận phải khớp chính xác trường `target` của dry run. Mỗi tệp SQL tạm chỉ
+chứa tối đa 50 UPSERT, 512 KiB mỗi lô và 96 KiB mỗi câu; tệp được dọn khi kết thúc bình
+thường hoặc có lỗi. Không có API ghi công khai, không ghi trực tiếp revision/version;
+trigger D1 xử lý các giá trị đó. Kết quả áp dụng báo số hàng đã gửi trong các lô được
+xác nhận và kiểm tra lại checksum/active, không phải số hàng trigger thực sự sửa.
+Tránh chạy song song với tác vụ ghi khác: các trang đọc không phải một snapshot nguyên
+tử. Nếu lệnh bị gián đoạn, các lô trước có thể đã hoàn tất; chạy lại dry run để đối
+chiếu. Nếu tiến trình bị cưỡng chế dừng, kiểm tra và dọn thư mục tạm `soteriadx-publisher-*`.
+
 ## Hợp đồng HTTP
 
 | Yêu cầu | Phản hồi |
