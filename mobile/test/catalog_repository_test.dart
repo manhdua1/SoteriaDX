@@ -183,6 +183,93 @@ void main() {
     expect(observer.select('SELECT etag FROM catalog_meta').single['etag'], _etag);
   });
 
+  test('dashboard v3 cache refreshes without losing favorites or downgrading', () async {
+    const checked = 1730000000000;
+    const updatedEtag = '"updated"';
+    final favorites = CatalogFilter(favoritesOnly: true);
+    await open((_) async => _snapshot());
+    await expectUpdated();
+    await repository.setFavorite('song-a', true);
+    await repository.setFavorite('missing-song', true);
+    await repository.close();
+    client.close();
+
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    // Reproduce the dashboard's v2-to-v3 migration and cached freshness state.
+    db.execute('''
+      ALTER TABLE catalog_meta ADD COLUMN last_checked INTEGER;
+      UPDATE catalog_meta SET last_checked = $checked WHERE id = 1;
+      PRAGMA user_version = 3;
+    ''');
+    void expectMetadata(String etag, int? lastChecked) {
+      expect(db.select('PRAGMA user_version').single.values.single, 3);
+      expect(db.select('SELECT * FROM catalog_meta').single, {
+        'id': 1, 'etag': etag, 'last_checked': lastChecked,
+      });
+    }
+
+    final validators = <String?>[];
+    await open((request) async {
+      validators.add(request.headers['If-None-Match']);
+      return switch (validators.length) {
+        1 => _snapshot(),
+        2 => _snapshot(invalidAlias: true, etag: updatedEtag),
+        3 => _snapshot(includeFavoriteSong: false, etag: updatedEtag),
+        _ => http.Response('', 304, headers: {'etag': '"ignored"'}),
+      };
+    });
+    expect(validators, isEmpty);
+    expect(repository.hasSnapshot, isTrue);
+    expect(_ids(repository.query(filter: favorites)), ['dx-master', 'dx-remaster']);
+    expectMetadata(_etag, checked);
+    await expectUpdated();
+    expectMetadata(_etag, checked);
+    expect((await repository.refresh()).status, CatalogRefreshStatus.failed);
+    expectMetadata(_etag, checked);
+    expect(_ids(repository.query(filter: favorites)), ['dx-master', 'dx-remaster']);
+    await expectUpdated();
+    expectMetadata(updatedEtag, null);
+    expect(repository.query(filter: favorites), isEmpty);
+    final before304 = db.select('PRAGMA data_version').single.values.single;
+    expect((await repository.refresh()).status, CatalogRefreshStatus.notModified);
+    expect(db.select('PRAGMA data_version').single.values.single, before304);
+    expectMetadata(updatedEtag, null);
+    expect(validators, [_etag, _etag, _etag, updatedEtag]);
+
+    await repository.close();
+    client.close();
+    await open((request) async {
+      expect(request.headers['If-None-Match'], updatedEtag);
+      return _snapshot();
+    });
+    expect(repository.hasSnapshot, isTrue);
+    expectMetadata(updatedEtag, null);
+    expect(db.select('SELECT song_id FROM favorites ORDER BY song_id').map(
+      (row) => row['song_id'],
+    ), ['missing-song', 'song-a']);
+    await expectUpdated();
+    expectMetadata(_etag, null);
+    expect(_ids(repository.query(filter: favorites)), ['dx-master', 'dx-remaster']);
+  });
+
+  test('future schema versions are rejected without modifying the cache', () async {
+    await open((_) async => _snapshot());
+    await expectUpdated();
+    await repository.close();
+    final db = sqlite3.open(path);
+    addTearDown(db.close);
+    db.execute('PRAGMA user_version = 4');
+    final before = db.select('PRAGMA data_version').single.values.single;
+
+    await expectLater(
+      CatalogRepository.open(databasePath: path),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', contains(': 4'))),
+    );
+    expect(db.select('PRAGMA user_version').single.values.single, 4);
+    expect(db.select('PRAGMA data_version').single.values.single, before);
+  });
+
   test('failed imports roll back; favorites survive missing songs and replacement', () async {
     var requestCount = 0;
     await open((request) async {

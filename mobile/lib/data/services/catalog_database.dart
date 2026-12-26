@@ -19,13 +19,14 @@ Database openCatalogDatabase(String path) {
           case 1:
             _migrateChartDetails(db);
           case 2:
+          case 3:
             return;
           default:
             throw StateError('Unsupported catalog schema version');
         }
         db.execute('PRAGMA user_version = 2');
       });
-    } else if (version != 2) {
+    } else if (version != 2 && version != 3) {
       throw StateError('Unsupported catalog schema version: $version');
     }
     return db;
@@ -276,7 +277,15 @@ void _replaceCatalog(
         chartTagInsert.execute([chartId, _integer(link['tag_id'])]);
       }
     }
-    db.execute('INSERT OR REPLACE INTO catalog_meta VALUES (1, ?)', [etag]);
+    // The dashboard's v3 freshness timestamp only applies to the same ETag.
+    final checkedUpdate = _schemaVersion(db) == 3
+        ? ', last_checked = CASE WHEN catalog_meta.etag = excluded.etag '
+          'THEN catalog_meta.last_checked END'
+        : '';
+    db.execute('''
+      INSERT INTO catalog_meta (id, etag) VALUES (1, ?)
+      ON CONFLICT (id) DO UPDATE SET etag = excluded.etag$checkedUpdate
+    ''', [etag]);
   } finally {
     for (final statement in batch.reversed) {
       statement.close();
