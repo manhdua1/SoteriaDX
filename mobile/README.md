@@ -43,8 +43,14 @@ or simulator.
 
 Open a chart's details and tap **Chart preview** on an Expert, Master, or
 Re:MASTER chart. The app requests the preview only when opened. The viewer is
-silent: it does not play or sync to the song. **Playback** changes timeline
-speed. **TAP** and **TOUCH** note speeds independently control how early their
+silent: it does not play or sync to the song. The board draws 61 user-supplied
+Visual Maimai Classic (经典) PNGs from `assets/classic/` alongside 11 original
+MajdataPlay guides from `assets/preview/` for approach arcs, simultaneous
+notes and hold ends. Vector rendering remains available during loading or
+if decoding fails. The Flutter renderer controls placement,
+slide paths, and playback; it does not run the Unity scene.
+
+**Playback** changes timeline speed. **TAP** and **TOUCH** note speeds independently control how early their
 notes appear, from 1.00 to 10.00 in 0.25 steps (both default to 6.00). TAP
 notes grow at their spawn point before traveling outward. TOUCH notes grow
 in place before their petals close. At note speeds 6.00, 7.50, and 10.00,
@@ -117,7 +123,11 @@ exercise the route from chart details, loading and retry, playback controls,
 background pause, independent note speeds and appearance, fixed seek bounds,
 seek-driven HUD and density, and compact portrait and landscape layouts.
 Painter tests cover TAP and TOUCH approach timing and slide motion across
-unequal path segments.
+unequal path segments. Outer arcs follow the judgment line. Central `p`/`q`
+and side `pp`/`qq` loops use tangent entry and exit, following the
+[Majdata track rules](https://docs.majdata.net/en/majsimai/slidecode/tracks).
+Side-circle dimensions are estimated from the reference diagram. Geometry tests
+check full turns, extra turns, and mirrored paths.
 
 With a seeded local Worker running, set `PREVIEW_SMOKE_CHART_ID` in the test
 process environment to a playable sheet ID from the manifest before running
