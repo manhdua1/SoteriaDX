@@ -1,0 +1,40 @@
+# Personal agent configuration
+/.agents/
+/.github/agents/
+/AGENTS.md
+/HANDOFF.md
+/skills-lock.json
+
+# OS metadata and local logs
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+
+# Local environment files; keep shareable templates visible
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+!.env.example
+!.env.*.example
+!.dev.vars.example
+!.dev.vars.*.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local pipeline inputs, exports, and state
+/data-pipeline/input/
+/data-pipeline/output/
+/data-pipeline/state/
+/data-pipeline/demo-output/
+/data-pipeline/demo-state/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*

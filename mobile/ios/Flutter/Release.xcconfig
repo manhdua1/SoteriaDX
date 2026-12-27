@@ -1,0 +1,3 @@
+// Use ios/Makefile, or set BYPASS_PERMISSION_LOCATION_ALWAYS=1 in the
+// build/archive process environment so SwiftPM can read it.
+#include "Generated.xcconfig"

@@ -1,0 +1,14 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "soteriadx-preview-service",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-17",
+	"d1_databases": [
+		{
+			"binding": "PREVIEW_DB",
+			"database_name": "soteriadx-previews",
+			"database_id": "d0cef714-51bb-4b23-863f-263a4a7aab00",
+			"migrations_dir": "migrations"
+		}
+	]
+}

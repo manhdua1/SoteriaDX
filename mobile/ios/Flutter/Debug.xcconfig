@@ -1,0 +1,3 @@
+// For Flutter or Xcode builds outside ios/Makefile, start the build with
+// BYPASS_PERMISSION_LOCATION_ALWAYS=1 in the environment (SwiftPM).
+#include "Generated.xcconfig"
