@@ -49,6 +49,8 @@ MajdataPlay guides from `assets/preview/` for approach arcs, simultaneous
 notes and hold ends. Vector rendering remains available during loading or
 if decoding fails. The Flutter renderer controls placement,
 slide paths, and playback; it does not run the Unity scene.
+Classic button HOLDs grow to a 1.22 by 1.42 base on a 4.8-unit judgment
+radius before the tail extends. TOUCH HOLDs use separate artwork and sizing.
 
 **Playback** changes timeline speed. **TAP** and **TOUCH** note speeds independently control how early their
 notes appear, from 1.00 to 10.00 in 0.25 steps (both default to 6.00). TAP
@@ -127,7 +129,10 @@ unequal path segments. Outer arcs follow the judgment line. Central `p`/`q`
 and side `pp`/`qq` loops use tangent entry and exit, following the
 [Majdata track rules](https://docs.majdata.net/en/majsimai/slidecode/tracks).
 Side-circle dimensions are estimated from the reference diagram. Geometry tests
-check full turns, extra turns, and mirrored paths.
+check full turns, extra turns, and mirrored paths. The `7s3` zigzag bends
+through the lower left first; `7z3` mirrors it. Slide rails use EACH colors
+for branches that start moving together, not for a TAP paired with the head.
+BREAK styling takes precedence.
 
 With a seeded local Worker running, set `PREVIEW_SMOKE_CHART_ID` in the test
 process environment to a playable sheet ID from the manifest before running

@@ -146,22 +146,12 @@ class PreviewSkin {
     );
   }
 
-  void hold(ui.Canvas c, String suffix, double length, bool active, bool ex) {
+  void hold(ui.Canvas c, String suffix, double length, bool ex) {
     // Scale the canvas so nine-patch caps retain their native pixel size.
-    const pixel = _pixel * .87;
-    final tail = length / pixel;
-    final bounds = ui.Rect.fromLTRB(-61, -61, 61, tail + 61);
+    final tail = length / _pixel;
+    final bounds = ui.Rect.fromLTRB(-61, -71, 61, tail + 71);
     c.save();
-    c.scale(pixel);
-    if (active) {
-      c.drawRRect(
-        ui.RRect.fromRectAndRadius(
-          bounds.deflate(18),
-          const ui.Radius.circular(43),
-        ),
-        ui.Paint()..color = const ui.Color(0x88fff6aa),
-      );
-    }
+    c.scale(_pixel);
     _paint.color = const ui.Color(0xffffffff);
     for (final key in ['hold$suffix', if (ex) 'hold_ex']) {
       c.drawImageNine(

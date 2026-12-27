@@ -288,7 +288,7 @@ class PreviewBoard extends CustomPainter {
       } else {
         c.rotate(p.direction + math.pi / 2);
         if (hold) {
-          sprites.hold(c, suffix, (p - radial(end)).distance, dt <= 0, ex);
+          sprites.hold(c, suffix, (p - radial(end)).distance, ex);
         } else {
           final star =
               n is PreviewSlide ||
@@ -416,6 +416,7 @@ class PreviewBoard extends CustomPainter {
 
   void _slide(Canvas c, PreviewSlide slide, int now) {
     for (final branch in slide.branches) {
+      final each = metrics.pairedRails.contains(branch.sections.first.travelFromUs);
       for (final section in branch.sections) {
         if (now > section.endUs) continue;
         if (now < section.waitFromUs - approachUs) break;
@@ -444,9 +445,8 @@ class PreviewBoard extends CustomPainter {
         final starRadius = now >= section.travelFromUs ? 9.0 : 9 * wait;
         for (var i = section.legs.length - 1; i >= active; i--) {
           final leg = section.legs[i];
-          final color = leg.modifiers.contains(PreviewModifier.breakNote)
-              ? _coral
-              : _ice;
+          final isBreak = leg.modifiers.contains(PreviewModifier.breakNote);
+          final color = isBreak ? _coral : (each ? _gold : _ice);
           final (:tracks, :start, :length) = geometry.legs[i];
           final fraction = i == active && length > 0
               ? ((cursor - start) / length).clamp(0.0, 1.0)
@@ -454,11 +454,7 @@ class PreviewBoard extends CustomPainter {
           final ex = leg.modifiers.contains(PreviewModifier.ex);
           final edge = ex ? Colors.white : color;
           if (skin case final sprites?) {
-            final suffix = leg.modifiers.contains(PreviewModifier.breakNote)
-                ? '_break'
-                : metrics.paired.contains(slide.hitUs)
-                ? '_each'
-                : '';
+            final suffix = isBreak ? '_break' : (each ? '_each' : '');
             final fan = leg.path == PreviewPath.wifi;
             if (fan) {
               sprites.fan(

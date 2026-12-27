@@ -54,6 +54,7 @@ class PreviewMetrics {
       bin[(isBreak ? DensityKind.breakNote : kind).index]++;
     }
 
+    final railStarts = <int>{};
     int? lastHit;
     for (final note in timeline.notes) {
       if (lastHit == note.hitUs) paired.add(note.hitUs);
@@ -67,6 +68,8 @@ class PreviewMetrics {
       // A shared star scores once; each complete branch has its own finish.
       if (note is PreviewSlide) {
         for (final branch in note.branches) {
+          final start = branch.sections.first.travelFromUs;
+          if (!railStarts.add(start)) pairedRails.add(start);
           final isBreak = branch.sections.any(
             (section) => section.legs.any(
               (leg) => leg.modifiers.contains(PreviewModifier.breakNote),
@@ -82,6 +85,7 @@ class PreviewMetrics {
 
   final PreviewTimeline timeline;
   final paired = <int>{};
+  final pairedRails = <int>{};
   // Keep seek coordinates stable across speed changes, including at speed 1.
   late final int startUs = timeline.startUs - previewPreRollUs;
   final _changes = <int>[];
