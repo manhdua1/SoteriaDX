@@ -45,12 +45,11 @@ List<PathMetric> previewTracks(PreviewPathLeg leg) {
       _arc(path, Offset.zero, 100, a.direction, sweep);
     case PreviewPath.zigS:
     case PreviewPath.zigZ:
-      final bend = Offset.fromDirection(
-        a.direction + math.pi / 2,
-        leg.path == PreviewPath.zigS ? 32 : -32,
-      );
-      lineTo(a * .32 + bend);
-      lineTo(b * .32 - bend);
+      // The two inner chord intersections are opposite: 7s3 via B5, B1.
+      final turn = leg.path == PreviewPath.zigS ? -math.pi / 2 : math.pi / 2;
+      final bend = Offset.fromDirection(a.direction + turn, 100 * math.tan(math.pi / 8));
+      lineTo(bend);
+      lineTo(-bend);
       lineTo(b);
     case PreviewPath.loopP:
     case PreviewPath.loopQ:

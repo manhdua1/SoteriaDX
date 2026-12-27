@@ -25,6 +25,17 @@ void main() {
           .branches.single.sections.single.legs.single;
     }
 
+    test('7s3 bends down then up, 7z3 mirrors across the 7-3 axis', () {
+      for (final (text, sign) in [('7s3', 1), ('7z3', -1)]) {
+        final track = previewTracks(leg(text)).single;
+        final first = track.getTangentForOffset(track.length * .36)!.position;
+        final last = track.getTangentForOffset(track.length * .64)!.position;
+        expect(first.dy * sign, greaterThan(34));
+        expect(first.dx * sign, lessThan(-12));
+        expect((first + last).distance, lessThan(.1));
+      }
+    });
+
     test('outer arcs stay on the judgment line including a full turn', () {
       for (final text in ['1>1', '5<7', '8^2']) {
         final track = previewTracks(leg(text)).single;
@@ -69,6 +80,26 @@ void main() {
     });
   });
 
+  testWidgets('Classic HOLD keeps its base size as the tail extends', (tester) async {
+    final skin = (await tester.runAsync(PreviewSkin.load))!;
+    addTearDown(skin.dispose);
+    for (final suffix in ['', '_each', '_break']) {
+      for (final length in [0.0, 42.0]) {
+        final canvas = TestRecordingCanvas();
+        skin.hold(canvas, suffix, length, true);
+        final scale = _calls(canvas, #scale).first.first as double;
+        final layers = _calls(canvas, #drawImageNine);
+        expect(layers, hasLength(2));
+        for (final layer in layers) {
+          final bounds = layer[2] as Rect;
+          expect(bounds.width * scale, closeTo(100 * 1.22 / 4.8, .001));
+          expect(bounds.height * scale - length, closeTo(100 * 1.42 / 4.8, .001));
+          expect(bounds.center.dy * scale, closeTo(length / 2, .001));
+        }
+      }
+    }
+  });
+
   testWidgets('bundled skin paints mixed notes and advancing fan slides', (tester) async {
     final skin = (await tester.runAsync(PreviewSkin.load))!;
     addTearDown(skin.dispose);
@@ -87,6 +118,31 @@ void main() {
     expect(_calls(active, #drawImageRect).length, greaterThan(10));
     time.value = 1600000;
     expect(_calls(_paint(board), #drawImageNine), isEmpty);
+  });
+
+  testWidgets('a paired TAP does not turn a single slide rail yellow', (tester) async {
+    final skin = (await tester.runAsync(PreviewSkin.load))!;
+    addTearDown(skin.dispose);
+    final time = ValueNotifier(200000);
+    addTearDown(time.dispose);
+    for (final (notes, sprite) in [
+      ('3/7s3[6:1]', 'slide'),
+      ('3-7[6:1]/7s3[6:1]', 'slide_each'),
+      ('7s3[6:1]*-4[6:1]', 'slide_each'),
+      ('3/7s3[6:1]b', 'slide_break'),
+    ]) {
+      final timeline = compileSimai(
+        '(73.5){12}$notes,E',
+        initialBpm: 73.5,
+        offsetMs: 0,
+      );
+      final board = PreviewBoard(PreviewMetrics(timeline), time, 6, 6, skin: skin);
+      final expected = TestRecordingCanvas();
+      skin.draw(expected, sprite);
+      final image = _calls(expected, #drawImageRect).single.first;
+      final rendered = _calls(_paint(board), #drawImageRect);
+      expect(rendered.first.first, same(image), reason: notes);
+    }
   });
 
   test('TAP and TOUCH paint separate growth and travel phases', () {
