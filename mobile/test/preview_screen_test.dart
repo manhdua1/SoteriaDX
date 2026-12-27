@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show pi;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,8 +10,85 @@ import 'package:soteria_dx/ui/chart_details.dart';
 import 'package:soteria_dx/ui/chart_preview.dart';
 import 'package:soteria_dx/ui/preview_board.dart';
 import 'package:soteria_dx/ui/preview_metrics.dart';
+import 'package:soteria_dx/ui/preview_skin.dart';
+import 'package:soteria_dx/ui/preview_tracks.dart';
 
 void main() {
+  group('Simai slide geometry', () {
+    PreviewPathLeg leg(String text) {
+      final timeline = compileSimai(
+        '(120){4}$text[4:1],E',
+        initialBpm: 120,
+        offsetMs: 0,
+      );
+      return (timeline.notes.single as PreviewSlide)
+          .branches.single.sections.single.legs.single;
+    }
+
+    test('outer arcs stay on the judgment line including a full turn', () {
+      for (final text in ['1>1', '5<7', '8^2']) {
+        final track = previewTracks(leg(text)).single;
+        final mid = track.getTangentForOffset(track.length / 2)!;
+        expect(mid.position.distance, closeTo(100, .5), reason: text);
+        if (text == '1>1') expect(track.length, closeTo(628, 2));
+      }
+    });
+
+    test('central loops use tangent exits and mirror the full turn', () {
+      final full = previewTracks(leg('1q4')).single;
+      final mirror = previewTracks(leg('1p6')).single;
+      expect(full.length, closeTo(425, 2));
+      expect(mirror.length, closeTo(full.length, .1));
+      final back = previewTracks(leg('1p1')).single;
+      final start = back.getTangentForOffset(0)!;
+      final end = back.getTangentForOffset(back.length)!;
+      expect((start.position - end.position).distance, lessThan(.01));
+      expect((start.vector + end.vector).distance, greaterThan(.7));
+    });
+
+    test('side loops preserve extra turns after rotation and reflection', () {
+      double turns(String text) {
+        final track = previewTracks(leg(text)).single;
+        var previous = track.getTangentForOffset(0)!.vector.direction;
+        var rotation = 0.0;
+        for (var i = 1; i <= 100; i++) {
+          final sample = track.getTangentForOffset(track.length * i / 100)!;
+          final angle = sample.vector.direction;
+          rotation += (angle - previous + pi) % (2 * pi) - pi;
+          previous = angle;
+        }
+        return rotation / (2 * pi);
+      }
+
+      for (final text in ['1pp4', '1pp5', '8pp3']) {
+        expect(turns(text), lessThan(-1), reason: text);
+      }
+      expect(turns('1qq6'), closeTo(-turns('1pp4'), .01));
+      expect(turns('1qq5'), closeTo(-turns('1pp5'), .01));
+      expect(turns('1pp6'), inExclusiveRange(-1, 0));
+    });
+  });
+
+  testWidgets('bundled skin paints mixed notes and advancing fan slides', (tester) async {
+    final skin = (await tester.runAsync(PreviewSkin.load))!;
+    addTearDown(skin.dispose);
+    final timeline = compileSimai(
+      '(120){4}1x-4[4:2]*w5[4:2],3bh[4:2]/C1h[4:2],6x/8b,A1,E',
+      initialBpm: 120,
+      offsetMs: 0,
+    );
+    final time = ValueNotifier(-120000);
+    addTearDown(time.dispose);
+    final board = PreviewBoard(PreviewMetrics(timeline), time, 6, 6, skin: skin);
+    expect(_calls(_paint(board), #drawImageRect).length, greaterThan(3));
+    time.value = 800000;
+    final active = _paint(board);
+    expect(_calls(active, #drawImageNine), isNotEmpty);
+    expect(_calls(active, #drawImageRect).length, greaterThan(10));
+    time.value = 1600000;
+    expect(_calls(_paint(board), #drawImageNine), isEmpty);
+  });
+
   test('TAP and TOUCH paint separate growth and travel phases', () {
     for (final touch in [false, true]) {
       final timeline = compileSimai(

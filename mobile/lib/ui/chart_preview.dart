@@ -6,6 +6,7 @@ import '../data/repositories/preview_repository.dart';
 import '../domain/models/catalog.dart';
 import 'preview_board.dart';
 import 'preview_metrics.dart';
+import 'preview_skin.dart';
 import 'style.dart';
 
 typedef PreviewLoader = Future<PreviewResult> Function(String chartId);
@@ -154,11 +155,26 @@ class _PlayerState extends State<_Player>
   double touchSpeed = 6;
   double appearance = 1;
   bool resumeAfterScrub = false;
+  PreviewSkin? skin;
+
+  Future<void> _loadSkin() async {
+    try {
+      final loaded = await PreviewSkin.load();
+      if (!mounted) {
+        loaded.dispose();
+        return;
+      }
+      setState(() => skin = loaded);
+    } catch (error) {
+      debugPrint('Using vector preview fallback: $error');
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadSkin();
   }
 
   @override
@@ -172,6 +188,7 @@ class _PlayerState extends State<_Player>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    skin?.dispose();
     ticker.dispose();
     time.dispose();
     super.dispose();
@@ -322,6 +339,26 @@ class _PlayerState extends State<_Player>
         change: change,
       );
 
+  Widget _stats(int us) {
+    final bpm = metrics.bpmAt(us);
+    final tempo = bpm?.toStringAsFixed(bpm % 1 == 0 ? 0 : 1) ?? '--';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 14,
+        children: [
+          for (final stat in [
+            'BPM $tempo',
+            'All ${metrics.allAt(us)}/${metrics.total}',
+            'BREAK ${metrics.breaksAt(us)}/${metrics.breakTotal}',
+          ])
+            Text(stat, style: label.copyWith(color: quiet)),
+        ],
+      ),
+    );
+  }
+
   Widget controls() => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -335,6 +372,7 @@ class _PlayerState extends State<_Player>
         ),
         builder: (_, us, density) => Column(
           children: [
+            _stats(us),
             SizedBox(
               height: 60,
               child: Stack(
@@ -503,6 +541,7 @@ class _PlayerState extends State<_Player>
               tapSpeed,
               touchSpeed,
               appearance: appearance,
+              skin: skin,
             ),
           ),
         ),
